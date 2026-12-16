@@ -1,9 +1,7 @@
 # Guide for coding agents
 
 This file is for any coding agent working on this repository, including smaller local models.
-Read it fully before changing code. Keep the repository generic: no organisation, product,
-customer or server names anywhere in files, commits or tests (tests use `DEMO`, `DOC`,
-`Sample Review`, `127.0.0.1`).
+Read it fully before changing code. Keep the repository generic.
 
 ## What the app does
 
