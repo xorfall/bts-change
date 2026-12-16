@@ -38,6 +38,8 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
     jobs: () => ({ current: core.jobs.current(), history: core.jobs.list() }),
     skippedHits: () => core.skippedHits(),
     reviewList: () => core.reviewList(),
+    aiList: () => core.aiList(),
+    aiFocus: (docType: string, itemNo: number) => core.aiFocus(docType, itemNo),
     pickReviewFile: async () => {
       let file: string | undefined;
       if (options.pickFileFor) file = options.pickFileFor() ?? undefined;

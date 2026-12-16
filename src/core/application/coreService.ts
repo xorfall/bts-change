@@ -13,6 +13,7 @@ import type { RepoRef } from '../domain/models.ts';
 import { findCommitCandidates, linkCommit, unlinkCommit, type CandidateResult, type CandidateSearch } from './commitLinks.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
+import { aiFocus, aiList, type AiFocus, type AiList } from './aiView.ts';
 import type { ReviewImportSummary, SkippedHit } from './findingStore.ts';
 import { AppError, asAppError, type ErrorView } from '../errors.ts';
 import { currentRef, getLogger, trace } from '../observability/log.ts';
@@ -172,6 +173,18 @@ export class CoreService {
 
   reviewList(): ReviewList {
     return reviewList(this.deps.store);
+  }
+
+  /** The review items (AIs) of the current spreadsheet with their state. */
+  aiList(): AiList {
+    return aiList(this.deps.store);
+  }
+
+  /** One review item: what was asked and what changed in its section. */
+  aiFocus(docType: string, itemNo: number): AiFocus {
+    const focus = aiFocus(this.deps.store, docType, itemNo);
+    if (!focus) throw new AppError('E-APP-404', `review item ${docType} ${itemNo}`);
+    return focus;
   }
 
   // ---------------------------------------------------------------- review spreadsheets

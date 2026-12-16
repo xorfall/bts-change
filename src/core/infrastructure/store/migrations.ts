@@ -215,4 +215,17 @@ export const MIGRATION_2 = `
 /** 3: the text-bearing rows of a review item (several findings under one number), as JSON. */
 export const MIGRATION_3 = `ALTER TABLE review_item ADD COLUMN parts TEXT NOT NULL DEFAULT '[]';`;
 
-export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3];
+/**
+ * 4: outline facts of a change (caption, context paragraphs) and the document type of each
+ * review item (a spreadsheet holds every document type of a project; an empty type on older
+ * rows reads as their import's type).
+ */
+export const MIGRATION_4 = `
+  ALTER TABLE change_item ADD COLUMN caption TEXT;
+  ALTER TABLE change_item ADD COLUMN context_before TEXT;
+  ALTER TABLE change_item ADD COLUMN context_after TEXT;
+  ALTER TABLE review_item ADD COLUMN doc_type TEXT NOT NULL DEFAULT '';
+  ALTER TABLE review_item ADD COLUMN document_key TEXT NOT NULL DEFAULT '';
+`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4];

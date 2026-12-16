@@ -28,11 +28,15 @@ import type {
   DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem,
 } from '../../application/findingStore.ts';
 import type { CandidateReason } from '../../domain/commitCandidates.ts';
-import type { ReviewPart } from '../../domain/reviewItems.ts';
+import { documentKeyOf, type ReviewPart } from '../../domain/reviewItems.ts';
 import type { DocumentChangeView, DocumentState, FindingDetail, FindingList, FindingListQuery, FindingRow } from '../../application/views.ts';
 import { MIGRATIONS } from './migrations.ts';
 
 type Row = Record<string, SQLInputValue>;
+
+/** Stored for a review item whose type was not read; '' marks rows written before types were
+ * read per row (they take their import's type). */
+const UNKNOWN_TYPE = '?';
 
 const json = (value: unknown): string => JSON.stringify(value ?? null);
 const parse = <T>(value: unknown, fallback: T): T => {
@@ -216,9 +220,11 @@ export class SqliteFindingStore implements FindingStore {
           record.redline ? json(record.redline) : null, record.base ? json(record.base) : null, record.head ? json(record.head) : null,
           record.createdAt, record.ref);
       const id = Number(result.lastInsertRowid);
-      const insert = this.db.prepare('INSERT INTO change_item(document_change_id, seq, kind, location, container, cell, before, after, segments, authors, note) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+      const insert = this.db.prepare(`INSERT INTO change_item(document_change_id, seq, kind, location, container, cell, before, after, segments, authors, note, caption, context_before, context_after)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
       for (const item of record.items) {
-        insert.run(id, item.seq, item.kind, item.location, item.container, item.cell, item.before, item.after, json(item.segments), json(item.authors), item.note);
+        insert.run(id, item.seq, item.kind, item.location, item.container, item.cell, item.before, item.after, json(item.segments), json(item.authors), item.note,
+          item.caption ?? null, item.contextBefore ?? null, item.contextAfter ?? null);
       }
       return id;
     });
@@ -388,6 +394,7 @@ export class SqliteFindingStore implements FindingStore {
     return (this.db.prepare('SELECT * FROM change_item WHERE document_change_id = ? ORDER BY seq').all(documentChangeId) as Row[]).map((i) => ({
       seq: Number(i.seq), kind: String(i.kind) as ChangeItem['kind'], location: String(i.location), container: String(i.container) as ChangeItem['container'],
       cell: str(i.cell), before: String(i.before), after: String(i.after), segments: parse(i.segments, []), authors: parse(i.authors, []), note: str(i.note),
+      caption: str(i.caption), contextBefore: str(i.context_before), contextAfter: str(i.context_after),
     }));
   }
 
@@ -437,10 +444,11 @@ export class SqliteFindingStore implements FindingStore {
           record.items.length, json(record.changes), json(record.problems), record.ref);
       const id = Number(result.lastInsertRowid);
       const insert = this.db.prepare(`
-        INSERT INTO review_item(import_id, item_no, project, document_name, document_number, reviewer, section, comment, response, extra, first_row, last_row, parts)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+        INSERT INTO review_item(import_id, item_no, project, document_name, document_number, reviewer, section, comment, response, extra, first_row, last_row, parts, doc_type, document_key)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
       for (const i of record.items) {
-        insert.run(id, i.itemNo, i.project, i.documentName, i.documentNumber, i.reviewer, i.section, i.comment, i.response, json(i.extra), i.firstRow, i.lastRow, json(i.parts));
+        insert.run(id, i.itemNo, i.project, i.documentName, i.documentNumber, i.reviewer, i.section, i.comment, i.response, json(i.extra), i.firstRow, i.lastRow, json(i.parts),
+          i.docType || UNKNOWN_TYPE, documentKeyOf(i.documentNumber, i.documentName));
       }
       return id;
     });
@@ -448,14 +456,16 @@ export class SqliteFindingStore implements FindingStore {
 
   currentReviewItems(docType?: string): StoredReviewItem[] {
     return this.read(() => {
-      const rows = this.db.prepare(`
-        SELECT i.*, ri.doc_type FROM review_item i JOIN review_import ri ON ri.id = i.import_id
-        WHERE ri.id = (SELECT MAX(id) FROM review_import x WHERE x.doc_type = ri.doc_type)
-          ${docType ? 'AND ri.doc_type = ?' : ''}
-        ORDER BY ri.doc_type, i.item_no`).all(...(docType ? [docType] : [])) as Row[];
+      // The newest import holds the whole project; rows written before types were read per row
+      // take their import's type.
+      const rows = (this.db.prepare(`
+        SELECT i.*, CASE WHEN i.doc_type = '${UNKNOWN_TYPE}' THEN '' WHEN i.doc_type = '' THEN ri.doc_type ELSE i.doc_type END AS item_type
+        FROM review_item i JOIN review_import ri ON ri.id = i.import_id
+        WHERE ri.id = (SELECT MAX(id) FROM review_import)
+        ORDER BY item_type, i.item_no`).all() as Row[]).filter((r) => !docType || r.item_type === docType);
       return rows.map((r) => {
         const item = {
-          importId: Number(r.import_id), docType: String(r.doc_type), itemNo: Number(r.item_no), project: String(r.project),
+          importId: Number(r.import_id), docType: String(r.item_type ?? ''), itemNo: Number(r.item_no), project: String(r.project),
           documentName: String(r.document_name), documentNumber: String(r.document_number), reviewer: String(r.reviewer),
           section: String(r.section), comment: String(r.comment), response: String(r.response), extra: parse<Record<string, string>>(r.extra, {}),
           firstRow: Number(r.first_row), lastRow: Number(r.last_row),
@@ -469,7 +479,7 @@ export class SqliteFindingStore implements FindingStore {
 
   reviewImports(): ReviewImportSummary[] {
     return this.read(() => (this.db.prepare(`
-      SELECT ri.*, ri.id = (SELECT MAX(id) FROM review_import x WHERE x.doc_type = ri.doc_type) AS is_current
+      SELECT ri.*, ri.id = (SELECT MAX(id) FROM review_import) AS is_current
       FROM review_import ri ORDER BY ri.id DESC`).all() as Row[]).map((r) => ({
       id: Number(r.id), at: String(r.at), fileName: String(r.file_name), fileDigest: String(r.file_digest), sheet: String(r.sheet), docType: String(r.doc_type),
       itemCount: Number(r.item_count), changes: parse(r.changes, []), problems: parse(r.problems, []), current: Number(r.is_current) === 1, ref: str(r.ref),

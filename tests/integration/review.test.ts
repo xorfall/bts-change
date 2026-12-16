@@ -57,7 +57,10 @@ describe('review spreadsheet import', () => {
     // Act
     const preview = await core.previewReviewImport(token, {});
     // Assert
-    expect(preview).toMatchObject({ sheet: 'Görüşler', headerRow: 1, guessedDocType: 'ABC', itemCount: 3, changes: null, ready: true, missing: [] });
+    expect(preview).toMatchObject({ sheet: 'Sheet1', headerRow: 1, itemCount: 8, changes: null, ready: true, missing: [] });
+    expect(preview.types).toEqual([{ docType: 'ABC', items: 3 }, { docType: 'GHI', items: 3 }, { docType: 'DEF', items: 1 }]);
+    expect(preview.unknown).toEqual([{ document: 'SAMPLE PROJECT PLAN', items: 1 }]);
+    expect(preview.mapping?.fields.response).toBe(7);
     expect(preview.sample[0]?.comment).toBe('Girdiler benzersiz tanımlanmamış.\nRevizyonlar ayırt edilemiyor.');
     expect(core.reviewList().rows).toEqual([]);
   });
@@ -69,10 +72,11 @@ describe('review spreadsheet import', () => {
     await core.importReview(token, {});
     const list = core.reviewList();
     // Assert
-    expect(list.rows.map((r) => [r.itemNo, r.state, r.findings.map((f) => f.key)])).toEqual([[12, 'covered', ['DEMO-1']], [13, 'covered', ['DEMO-1']], [14, 'uncovered', []]]);
-    expect(list.rows[0]?.extra).toEqual({ '12.10.2026 Toplantı Notları': 'Kabul edildi' });
-    expect(list.rows[0]?.parts.map((p) => p.row)).toEqual([3, 4]);
-    expect(list.rows[1]?.parts).toHaveLength(1);
+    expect(list.rows.filter((r) => r.docType === 'ABC').map((r) => [r.itemNo, r.state, r.findings.map((f) => f.key)])).toEqual([[12, 'covered', ['DEMO-1']], [13, 'covered', ['DEMO-1']], [14, 'uncovered', []]]);
+    const abc12 = list.rows.find((r) => r.docType === 'ABC' && r.itemNo === 12);
+    expect(abc12?.extra).toEqual({ '12.10.2026 Toplantı Notları': 'Kabul edildi' });
+    expect(abc12?.parts.map((p) => p.row)).toEqual([3, 4]);
+    expect(list.rows.find((r) => r.docType === 'ABC' && r.itemNo === 13)?.parts).toHaveLength(1);
   });
 
   it('should show what changed against the current import when a newer file comes', async () => {
@@ -82,9 +86,9 @@ describe('review spreadsheet import', () => {
     const preview = await core.previewReviewImport(token, {});
     const summary = await core.importReview(token, {});
     // Assert
-    expect(preview.changes).toEqual([{ itemNo: 13, kind: 'changed', fields: ['Response'] }, { itemNo: 15, kind: 'added', fields: [] }]);
+    expect(preview.changes).toEqual([{ docType: 'ABC', itemNo: 13, kind: 'changed', fields: ['Response'] }, { docType: 'ABC', itemNo: 15, kind: 'added', fields: [] }]);
     expect(summary.current).toBe(true);
-    expect(core.reviewList().rows).toHaveLength(4);
+    expect(core.reviewList().rows).toHaveLength(9);
     expect(core.reviewList().imports).toHaveLength(2);
   });
 
@@ -93,6 +97,37 @@ describe('review spreadsheet import', () => {
     const token = core.stageFile('notes.xlsx', new TextEncoder().encode('just text'));
     // Act / Assert
     await expect(core.previewReviewImport(token, {})).rejects.toMatchObject({ code: 'E-IMP-001' });
+  });
+});
+
+describe('review items and the changes in their sections', () => {
+  it('should give every item a state from its finding and its section', () => {
+    // Arrange / Act
+    const states = Object.fromEntries(core.aiList().rows.map((r) => [r.id, `${r.state}:${r.basis}`]));
+    // Assert
+    expect(states).toMatchObject({
+      'ABC#12': 'here:section', 'ABC#13': 'here:section', 'ABC#14': 'nofinding:none', 'DEF#4': 'here:section',
+      'GHI#7': 'here:section', 'GHI#8': 'here:section', 'GHI#9': 'elsewhere:none', '#1': 'notype:none',
+    });
+  });
+
+  it('should show what was asked and the changes of its section when an item is in focus', () => {
+    // Arrange / Act
+    const focus = core.aiFocus('ABC', 12);
+    // Assert
+    expect(focus.item.parts).toHaveLength(2);
+    expect(focus.item.parts[0]?.response).toBe('Her girdiye numara ve revizyon harfi verildi.');
+    expect(focus.matched.length).toBeGreaterThan(0);
+    expect(focus.matched.every((m) => m.item.location.includes('2.1 Inputs'))).toBe(true);
+    expect(focus.siblings.map((s) => s.id)).toEqual(['ABC#13']);
+  });
+
+  it('should offer the nearest changes when nothing changed in the item\'s section', () => {
+    // Arrange / Act
+    const focus = core.aiFocus('GHI', 9);
+    // Assert
+    expect(focus.matched).toEqual([]);
+    expect(focus.nearest.length).toBeGreaterThan(0);
   });
 });
 

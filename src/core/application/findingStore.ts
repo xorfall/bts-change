@@ -36,7 +36,8 @@ export interface ReviewImportRecord {
   readonly docType: string;
   readonly headerRow: number;
   readonly mapping: ColumnMapping;
-  readonly items: readonly ParsedReviewItem[];
+  /** Items with the document type read from their row ('' when not known). */
+  readonly items: readonly (ParsedReviewItem & { readonly docType: string })[];
   readonly changes: readonly ItemChange[];
   readonly problems: readonly ParseProblem[];
   readonly ref: string | null;
@@ -132,7 +133,7 @@ export interface FindingStore {
   skippedHits(): SkippedHit[];
 
   saveReviewImport(record: ReviewImportRecord): number;
-  /** Items of the newest import of each document type (or of one type). */
+  /** Items of the newest import (it holds every document type of the project), or of one type. */
   currentReviewItems(docType?: string): StoredReviewItem[];
   reviewImports(): ReviewImportSummary[];
   findingFacts(): FindingFacts[];

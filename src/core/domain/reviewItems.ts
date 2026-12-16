@@ -80,8 +80,31 @@ export const mapHeaders = (headers: readonly string[]): ColumnMapping => {
       used.add(index);
     }
   }
+  // Then headers that contain a field's word ("<Project> YORUMLARI" is the response column),
+  // for fields still without a column.
+  for (const field of REVIEW_FIELDS) {
+    if (fields[field] !== null) continue;
+    const words = HEADER_CONTAINS[field];
+    const index = headers.findIndex((h, i) => !used.has(i) && words.some((w) => fold(h).includes(w)));
+    if (index >= 0) {
+      fields[field] = index;
+      used.add(index);
+    }
+  }
   const extra = headers.map((header, index) => ({ index, header: header.trim() })).filter((h) => h.header && !used.has(h.index));
   return { fields, extra };
+};
+
+/** Words a header may contain for a field when no header equals a synonym. */
+export const HEADER_CONTAINS: Record<ReviewField, readonly string[]> = {
+  no: [],
+  project: ['proje', 'project'],
+  documentName: ['dokumanadi', 'documentname'],
+  documentNumber: ['dokumanno', 'documentno', 'documentnumber'],
+  reviewer: ['gorusveren', 'reviewer'],
+  section: ['bolum', 'section'],
+  comment: ['gorus', 'comment', 'bulgu'],
+  response: ['yorum', 'response', 'cevap', 'yanit'],
 };
 
 /** The first row (within the first 40) that has both a No and a Comment column. */
@@ -143,7 +166,7 @@ export const parseReviewRows = (rows: readonly (readonly string[])[], headerRow:
   const problems: ParseProblem[] = [];
   const cell = (row: readonly string[], index: number | null): string => (index === null ? '' : (row[index] ?? '').trim());
   let current: { -readonly [K in keyof ParsedReviewItem]: ParsedReviewItem[K] } | null = null;
-  const seen = new Map<number, number>();
+  const seen = new Map<string, number>();
   for (let r = headerRow + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
     if (row.every((c) => !c.trim())) continue;
@@ -156,8 +179,9 @@ export const parseReviewRows = (rows: readonly (readonly string[])[], headerRow:
         continue;
       }
       const itemNo = Number(parsed[1]);
-      if (seen.has(itemNo)) problems.push({ row: r + 1, message: `No ${itemNo} appears again (first at row ${seen.get(itemNo)}); the later row is kept` });
-      seen.set(itemNo, r + 1);
+      const key = `${documentKeyOf(cell(row, mapping.fields.documentNumber), cell(row, mapping.fields.documentName))}#${itemNo}`;
+      if (seen.has(key)) problems.push({ row: r + 1, message: `No ${itemNo} of the same document appears again (first at row ${seen.get(key)}); the later row is kept` });
+      seen.set(key, r + 1);
       current = {
         itemNo, project: '', documentName: '', documentNumber: '', reviewer: '', section: '', comment: '', response: '', extra: {}, firstRow: r + 1, lastRow: r + 1, parts: [],
       };
@@ -185,9 +209,37 @@ export const parseReviewRows = (rows: readonly (readonly string[])[], headerRow:
     };
     if (part.comment || part.response || Object.keys(part.extra).length) target.parts = [...target.parts, part];
   }
-  // A number seen twice: keep the later item only.
-  const last = new Map(items.map((item, i) => [item.itemNo, i]));
-  return { items: items.filter((item, i) => last.get(item.itemNo) === i).sort((a, b) => a.itemNo - b.itemNo), problems };
+  // A number seen twice for the same document: keep the later item only.
+  const keyOf = (item: ParsedReviewItem): string => `${documentKeyOf(item.documentNumber, item.documentName)}#${item.itemNo}`;
+  const last = new Map(items.map((item, i) => [keyOf(item), i]));
+  return { items: items.filter((item, i) => last.get(keyOf(item)) === i), problems };
+};
+
+/** Which document a row belongs to: its number, else its name (first line), upper case. */
+export const documentKeyOf = (documentNumber: string, documentName: string): string =>
+  (documentNumber.split('\n')[0] || documentName.split('\n')[0] || '').trim().toUpperCase();
+
+/**
+ * The document type of one item: a configured type written as a word of the document name
+ * ("... DLP SCMP" -> SCMP, the last such word wins), else the type a finding component that
+ * starts with the document number ends with, else null.
+ */
+export const resolveItemType = (item: Pick<ParsedReviewItem, 'documentName' | 'documentNumber'>, docTypes: readonly string[], components: readonly string[]): string | null => {
+  const words = item.documentName.toUpperCase().split(/[^A-Z0-9ÇĞİÖŞÜ]+/).filter(Boolean);
+  for (let i = words.length - 1; i >= 0; i--) {
+    const type = docTypes.find((t) => t.toUpperCase() === words[i]);
+    if (type) return type;
+  }
+  const number = item.documentNumber.split('\n')[0]?.trim().toUpperCase() ?? '';
+  if (number) {
+    const fromNumber = docTypes.find((t) => number.endsWith(`-${t.toUpperCase()}`));
+    if (fromNumber) return fromNumber;
+    const component = components.find((c) => c.toUpperCase().startsWith(number));
+    const suffix = component?.split('-').pop()?.toUpperCase();
+    const type = docTypes.find((t) => t.toUpperCase() === suffix);
+    if (type) return type;
+  }
+  return null;
 };
 
 // ------------------------------------------------------------------ document type guess
@@ -216,31 +268,34 @@ export const guessDocumentType = (items: readonly ParsedReviewItem[], docTypes: 
 // ------------------------------------------------------------------ changes between imports
 
 export interface ItemChange {
+  readonly docType: string;
   readonly itemNo: number;
   readonly kind: 'added' | 'removed' | 'changed';
   /** For "changed": which fields differ. */
   readonly fields: readonly string[];
 }
 
-type Comparable = Pick<ParsedReviewItem, 'itemNo' | (typeof TEXT_FIELDS)[number] | 'extra'>;
+type Comparable = Pick<ParsedReviewItem, 'itemNo' | (typeof TEXT_FIELDS)[number] | 'extra'> & { readonly docType: string };
+
+const itemKey = (i: { docType: string; itemNo: number }): string => `${i.docType}#${i.itemNo}`;
 
 export const diffItems = (before: readonly Comparable[], after: readonly Comparable[]): ItemChange[] => {
-  const old = new Map(before.map((i) => [i.itemNo, i]));
-  const now = new Map(after.map((i) => [i.itemNo, i]));
+  const old = new Map(before.map((i) => [itemKey(i), i]));
+  const now = new Map(after.map((i) => [itemKey(i), i]));
   const changes: ItemChange[] = [];
-  for (const [no, item] of now) {
-    const prior = old.get(no);
+  for (const [key, item] of now) {
+    const prior = old.get(key);
     if (!prior) {
-      changes.push({ itemNo: no, kind: 'added', fields: [] });
+      changes.push({ docType: item.docType, itemNo: item.itemNo, kind: 'added', fields: [] });
       continue;
     }
     const fields: string[] = TEXT_FIELDS.filter((f) => prior[f] !== item[f]).map((f) => REVIEW_FIELD_WORDS[f]);
     const extraKeys = new Set([...Object.keys(prior.extra), ...Object.keys(item.extra)]);
     for (const key of extraKeys) if ((prior.extra[key] ?? '') !== (item.extra[key] ?? '')) fields.push(key);
-    if (fields.length) changes.push({ itemNo: no, kind: 'changed', fields });
+    if (fields.length) changes.push({ docType: item.docType, itemNo: item.itemNo, kind: 'changed', fields });
   }
-  for (const no of old.keys()) if (!now.has(no)) changes.push({ itemNo: no, kind: 'removed', fields: [] });
-  return changes.sort((a, b) => a.itemNo - b.itemNo);
+  for (const [key, item] of old) if (!now.has(key)) changes.push({ docType: item.docType, itemNo: item.itemNo, kind: 'removed', fields: [] });
+  return changes.sort((a, b) => a.docType.localeCompare(b.docType) || a.itemNo - b.itemNo);
 };
 
 // ------------------------------------------------------------------ matching

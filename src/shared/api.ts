@@ -18,6 +18,7 @@ import type { CandidateResult } from '../core/application/commitLinks.ts';
 import type { ReviewImportSummary, SkippedHit } from '../core/application/findingStore.ts';
 import type { ReviewImportPreview } from '../core/application/reviewImport.ts';
 import type { Citation, ReviewList, ReviewRow } from '../core/application/reviewList.ts';
+import type { AiFocus, AiList, AiRow, MatchedChange } from '../core/application/aiView.ts';
 import type { JobView } from '../core/application/jobs.ts';
 import type { CommitView, DocumentChangeView, FindingDetail, FindingList, FindingRow } from '../core/application/views.ts';
 import type { Activity, ChangeItem, PullRequest, Segment } from '../core/domain/models.ts';
@@ -70,6 +71,8 @@ export const REQUESTS = {
   jobs: z.tuple([]),
   skippedHits: z.tuple([]),
   reviewList: z.tuple([]),
+  aiList: z.tuple([]),
+  aiFocus: z.tuple([z.string().max(50), z.number().int().min(0).max(1_000_000)]),
   pickReviewFile: z.tuple([]),
   previewReviewImport: z.tuple([z.string().uuid(), importOptions]),
   importReview: z.tuple([z.string().uuid(), importOptions]),
@@ -114,6 +117,8 @@ export interface Answers {
   jobs: { readonly current: JobView | null; readonly history: readonly JobView[] };
   skippedHits: readonly SkippedHit[];
   reviewList: ReviewList;
+  aiList: AiList;
+  aiFocus: AiFocus;
   pickReviewFile: { readonly token: string; readonly fileName: string } | null;
   previewReviewImport: ReviewImportPreview;
   importReview: ReviewImportSummary;
@@ -141,5 +146,6 @@ export interface BtsBridge {
   readonly platform: string;
 }
 
+export type { AiFocus, AiList, AiRow, MatchedChange };
 export type { CandidateResult, Citation, ReviewImportPreview, ReviewImportSummary, ReviewList, ReviewRow, SkippedHit };
 export type { Activity, ChangeItem, CommitView, ConnectionReport, DocumentChangeView, ErrorView, FindingDetail, FindingList, FindingRow, JobView, PullRequest, QueryResult, Segment, SettingsView };

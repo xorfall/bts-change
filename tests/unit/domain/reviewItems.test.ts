@@ -89,14 +89,14 @@ describe('review spreadsheet rows', () => {
 describe('changes between imports', () => {
   it('should list added, removed and changed items with the changed fields', () => {
     // Arrange
-    const base = { project: '', documentName: '', documentNumber: '', reviewer: '', section: 's', comment: 'c', response: '', extra: {} };
+    const base = { docType: 'ABC', project: '', documentName: '', documentNumber: '', reviewer: '', section: 's', comment: 'c', response: '', extra: {} };
     const before = [{ ...base, itemNo: 1 }, { ...base, itemNo: 2 }];
     const after = [{ ...base, itemNo: 1, response: 'done' }, { ...base, itemNo: 3 }];
     // Act / Assert
     expect(diffItems(before, after)).toEqual([
-      { itemNo: 1, kind: 'changed', fields: ['Response'] },
-      { itemNo: 2, kind: 'removed', fields: [] },
-      { itemNo: 3, kind: 'added', fields: [] },
+      { docType: 'ABC', itemNo: 1, kind: 'changed', fields: ['Response'] },
+      { docType: 'ABC', itemNo: 2, kind: 'removed', fields: [] },
+      { docType: 'ABC', itemNo: 3, kind: 'added', fields: [] },
     ]);
   });
 });
