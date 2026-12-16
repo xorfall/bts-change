@@ -77,14 +77,68 @@ interface WalkState {
 
 type Draft = Omit<ChangeItem, 'seq'>;
 
+/** "Table 8.3", "Tablo 8-1", "Figure 5.1", "Şekil 2" at the start of a paragraph. */
+const CAPTION = /^\s*(table|tablo|figure|fig\.|şekil|sekil|resim)\s*[A-Z]?\d+([.\-]\d+)*/i;
+const CONTEXT_CHARS = 400;
+const MANUAL_NUMBER = /^\s*\d+(\.\d+)*\.?\s/;
+
+const clip = (text: string): string | null => {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  return trimmed.length > CONTEXT_CHARS ? `${trimmed.slice(0, CONTEXT_CHARS)}…` : trimmed;
+};
+
 class Walker {
   readonly items: Draft[] = [];
   private readonly headings: HeadingResolver;
   private readonly path = new HeadingPath();
   readonly noteLocations = new Map<string, string>();
+  /** Heading counters per level (1-9), for headings numbered by a list: Word shows "5.1.2". */
+  private readonly counters: number[] = new Array(10).fill(0);
+  /** Body context: the last unchanged paragraph, and changes waiting for the next one. */
+  private lastPlain: string | null = null;
+  private waitingAfter: Draft[] = [];
+  /** The caption of the table being walked (set while inside it). */
+  private tableCaption: string | null = null;
 
   constructor(headings: HeadingResolver) {
     this.headings = headings;
+  }
+
+  /** The heading's text with the number Word shows, when the number comes from a list. */
+  private headingText(p: Element, level: number): string {
+    const text = afterTextOf(p).trim();
+    if (!this.headings.numbered(p)) return text;
+    this.counters[level] = (this.counters[level] ?? 0) + 1;
+    for (let deeper = level + 1; deeper < this.counters.length; deeper++) this.counters[deeper] = 0;
+    if (MANUAL_NUMBER.test(text)) return text;
+    const number = this.counters.slice(1, level + 1).map((n) => Math.max(n, 1)).join('.');
+    return `${number} ${text}`;
+  }
+
+  private isCaption(p: Element): string | null {
+    const text = afterTextOf(p).trim();
+    if (!text) return null;
+    const style = this.headings.styleNameOf(p);
+    if (style === 'caption' || style.includes('resim yaz') || CAPTION.test(text)) return CAPTION.test(text) || style === 'caption' ? text : null;
+    return null;
+  }
+
+  /** The caption written just before a table (or just after it, Word's default for figures). */
+  private captionAround(tbl: Element): string | null {
+    const near = (start: Node | null, step: (n: Node) => Node | null): string | null => {
+      let seen = 0;
+      for (let n = start; n && seen < 2; n = step(n)) {
+        if (!isElement(n) || !isW(n)) continue;
+        if (!isW(n, 'p')) return null;
+        seen++;
+        const caption = this.isCaption(n);
+        if (caption) return caption;
+        if (afterTextOf(n).trim()) return null;
+      }
+      return null;
+    };
+    return near(tbl.previousSibling, (n) => n.previousSibling) ?? near(tbl.nextSibling, (n) => n.nextSibling);
   }
 
   blocks(container: Element, state: WalkState): void {
@@ -101,6 +155,11 @@ class Walker {
   private table(tbl: Element, state: WalkState): void {
     state.tables.count++;
     const n = state.tables.count;
+    const outerCaption = this.tableCaption;
+    if (state.body && state.cell === null) {
+      this.tableCaption = this.captionAround(tbl);
+      this.closeContext();
+    }
     rowsOf(tbl).forEach((tr, r) => {
       const trPr = firstChild(tr, 'trPr');
       const insMark = trPr ? (firstChild(trPr, 'ins') ?? firstChild(trPr, 'moveTo')) : null;
@@ -119,20 +178,50 @@ class Walker {
         });
       });
     });
+    this.tableCaption = outerCaption;
+  }
+
+  /** A section or table boundary: context does not cross it. */
+  private closeContext(): void {
+    this.waitingAfter = [];
+    this.lastPlain = null;
   }
 
   private paragraph(p: Element, state: WalkState): void {
     const location = state.body ? this.path.current : state.location;
-    const draft = analyzeParagraph(p, state, location);
-    if (draft) this.items.push(draft);
+    const level = state.body && state.cell === null ? this.headings.levelOf(p) : null;
+    let draft = analyzeParagraph(p, state, location);
+    if (draft) {
+      const ownCaption = this.isCaption(p);
+      const caption = state.cell !== null ? this.tableCaption : ownCaption;
+      draft = caption ? { ...draft, caption } : draft;
+      if (state.body && state.cell === null && level === null) {
+        draft = { ...draft, contextBefore: this.lastPlain };
+        this.waitingAfter.push(draft);
+      }
+      this.items.push(draft);
+    } else if (state.body && state.cell === null && level === null) {
+      const text = clip(afterTextOf(p));
+      if (text) {
+        // Fill in the context after the changes that waited for an unchanged paragraph.
+        for (const waiting of this.waitingAfter) {
+          const index = this.items.indexOf(waiting);
+          if (index >= 0) this.items[index] = { ...waiting, contextAfter: text };
+        }
+        this.waitingAfter = [];
+        this.lastPlain = text;
+      }
+    }
     if (state.body) {
       for (const el of allIn(p)) {
         const kind = noteKindOfReference(el);
         const id = kind ? wAttr(el, 'id') : null;
         if (kind && id !== null && !this.noteLocations.has(`${kind}:${id}`)) this.noteLocations.set(`${kind}:${id}`, location);
       }
-      const level = this.headings.levelOf(p);
-      if (level !== null) this.path.push(level, afterTextOf(p));
+      if (level !== null) {
+        this.path.push(level, this.headingText(p, level));
+        this.closeContext();
+      }
     }
     // Paragraphs in text boxes are paragraphs of their own.
     for (const box of textBoxesOf(p)) this.blocks(box, state);

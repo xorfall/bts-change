@@ -498,6 +498,38 @@ export class HeadingResolver {
     return level;
   }
 
+  /** True when the paragraph is numbered by a list (its own w:numPr or its style's), as numbered
+   * headings are ("5.1.2 Document Number" shows "5.1.2" but the text holds only the title). */
+  numbered(p: Element): boolean {
+    const pPr = firstChild(p, 'pPr');
+    const own = pPr ? firstChild(pPr, 'numPr') : null;
+    if (own) return wAttr(firstChild(own, 'numId') ?? own, 'val') !== '0';
+    const styleRef = pPr ? firstChild(pPr, 'pStyle') : null;
+    let id = styleRef ? wAttr(styleRef, 'val') : null;
+    const seen = new Set<string>();
+    while (id && !seen.has(id)) {
+      seen.add(id);
+      const style = this.styles.get(id);
+      if (!style) return false;
+      const stylePPr = firstChild(style, 'pPr');
+      const numPr = stylePPr ? firstChild(stylePPr, 'numPr') : null;
+      if (numPr) return wAttr(firstChild(numPr, 'numId') ?? numPr, 'val') !== '0';
+      const basedOn = firstChild(style, 'basedOn');
+      id = basedOn ? wAttr(basedOn, 'val') : null;
+    }
+    return false;
+  }
+
+  /** The style's display name ("caption", "Heading 1"), lower case; '' when none. */
+  styleNameOf(p: Element): string {
+    const pPr = firstChild(p, 'pPr');
+    const styleRef = pPr ? firstChild(pPr, 'pStyle') : null;
+    const id = styleRef ? wAttr(styleRef, 'val') : null;
+    const style = id ? this.styles.get(id) : undefined;
+    const name = style ? firstChild(style, 'name') : null;
+    return ((name && wAttr(name, 'val')) ?? id ?? '').toLowerCase();
+  }
+
   /** Heading level 1-9 of the paragraph, or null for body text. */
   levelOf(p: Element): number | null {
     const pPr = firstChild(p, 'pPr');

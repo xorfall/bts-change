@@ -208,6 +208,11 @@ export interface ChangeItem {
   readonly segments: readonly Segment[];
   readonly authors: readonly string[];
   readonly note: string | null;
+  /** "Table 8.3" / "Figure 5.1": the caption of the table or figure the change is in or next to. */
+  readonly caption?: string | null;
+  /** The unchanged paragraph just before / after the change in the same section (context). */
+  readonly contextBefore?: string | null;
+  readonly contextAfter?: string | null;
 }
 
 export interface ChangeStats {
