@@ -49,3 +49,15 @@ part of their compared documents that matches the item's section, tried in this 
 table or figure caption it names ("Tablo 8.3"), the section number ("5.1.2", heading numbers
 are recomputed as Word shows them), the heading title. The screen always says which rule
 matched, or that nothing did and which changes are nearest.
+
+## Which commits a work item has
+
+Sync links, deterministically: the commits and pull requests the tracker's development panel
+lists, and the commits named by links to the code host in the item's description, comments and
+work logs (a commit link, or a pull request link's commits; not when the link's line names only
+items of other work items). Each shows who linked it (Tracker, Message, You). Unlinking a
+message link is remembered and the next sync leaves it out.
+
+When those give nothing, **Find commits…** searches further: branch links and doubtful links of
+the messages, and the code host's recent commits ranked by their reasons. Nothing found there
+is linked until you press Link.
