@@ -1,0 +1,246 @@
+/**
+ * The core's one entry point. The desktop main process (src/main) calls these methods from
+ * its IPC handlers; tests call them directly. Nothing here knows about Electron.
+ *
+ * Adapters (tracker, code host) are built from the current settings at the start of every
+ * operation, so a settings change applies to the next operation without a restart.
+ */
+
+import type { ArtifactRef, ArtifactStore, Clock, CodeHost, EngineAvailability, IssueTracker, RedlineEngine, TrackedChangeReader } from './ports.ts';
+import { AppError, asAppError, type ErrorView } from '../errors.ts';
+import { currentRef, getLogger, trace } from '../observability/log.ts';
+import type { QueryResult } from '../observability/query.ts';
+import { buildDocumentChanges, type EmptyDocumentFactory, type ManualRange } from './buildDocumentChanges.ts';
+import { discoverFindings } from './discoverFindings.ts';
+import type { FindingStore } from './findingStore.ts';
+import { JobRunner, type JobView } from './jobs.ts';
+import { missingSettings, SECRET_NAMES, settingsSchema, type SecretName, type SecretStore, type Settings, type SettingsRepository } from './settings.ts';
+import { syncFinding } from './syncFinding.ts';
+import type { FindingDetail, FindingList, FindingListQuery } from './views.ts';
+
+const log = getLogger('core');
+
+/** Builds the remote adapters from settings and secrets (implemented in composition). */
+export interface AdapterFactory {
+  tracker(settings: Settings, secrets: SecretStore): Promise<IssueTracker>;
+  codeHost(settings: Settings, secrets: SecretStore): Promise<CodeHost>;
+}
+
+/** Reads the log database for the Diagnostics screen. */
+export interface DiagnosticsSource {
+  query(text: string): QueryResult;
+  /** Where the logs are, how big, how many lines; shown in Diagnostics. */
+  describe(): Record<string, unknown>;
+}
+
+export interface CoreDeps {
+  readonly settings: SettingsRepository;
+  readonly secrets: SecretStore;
+  readonly store: FindingStore;
+  readonly artifacts: ArtifactStore;
+  readonly adapters: AdapterFactory;
+  readonly engines: readonly RedlineEngine[];
+  readonly reader: TrackedChangeReader;
+  readonly empty: EmptyDocumentFactory;
+  readonly clock: Clock;
+  readonly diagnostics: DiagnosticsSource;
+  /** Versions, platform and paths for the Diagnostics "Environment" panel. */
+  readonly environment: () => Record<string, unknown>;
+}
+
+export interface SettingsView {
+  readonly settings: Settings;
+  /** Which secrets are set; values never leave the main process. */
+  readonly secretsSet: Readonly<Record<SecretName, boolean>>;
+  readonly location: string;
+  readonly protection: string;
+  readonly missing: readonly string[];
+}
+
+export interface CheckResult {
+  readonly ok: boolean;
+  readonly info: Record<string, unknown> | null;
+  readonly error: ErrorView | null;
+}
+
+export interface ConnectionReport {
+  readonly tracker: CheckResult;
+  readonly codeHost: CheckResult;
+  readonly engines: readonly (EngineAvailability & { readonly name: string })[];
+  readonly ref: string;
+}
+
+export type JobRequest =
+  | { readonly kind: 'discover' }
+  | { readonly kind: 'sync'; readonly keys: readonly string[] }
+  | { readonly kind: 'compare'; readonly keys: readonly string[] }
+  | { readonly kind: 'compareManual'; readonly key: string; readonly range: ManualRange }
+  /** Discover, then sync and compare the given keys (all when empty). */
+  | { readonly kind: 'refresh'; readonly keys: readonly string[] };
+
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export class CoreService {
+  readonly jobs = new JobRunner();
+  private readonly deps: CoreDeps;
+
+  constructor(deps: CoreDeps) {
+    this.deps = deps;
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  async settingsView(): Promise<SettingsView> {
+    const settings = await this.deps.settings.load();
+    const secretsSet = {} as Record<SecretName, boolean>;
+    for (const name of SECRET_NAMES) secretsSet[name] = Boolean(await this.deps.secrets.get(name));
+    return { settings, secretsSet, location: this.deps.settings.location, protection: this.deps.secrets.protection, missing: missingSettings(settings) };
+  }
+
+  /** `secrets`: a value sets it, null clears it, an absent name keeps it. */
+  async saveSettings(input: unknown, secrets: Partial<Record<SecretName, string | null>>): Promise<SettingsView> {
+    return trace('settings.save', {}, async () => {
+      const parsed = settingsSchema.safeParse(input);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        throw new AppError('E-CFG-002', `${issue?.path.join('.') ?? 'settings'}: ${issue?.message ?? 'invalid'}`);
+      }
+      await this.deps.settings.save(parsed.data);
+      for (const [name, value] of Object.entries(secrets) as [SecretName, string | null | undefined][]) {
+        if (value !== undefined) await this.deps.secrets.set(name, value);
+      }
+      log.info('settings.saved', 'Settings saved', { secretsChanged: Object.keys(secrets) });
+      return this.settingsView();
+    });
+  }
+
+  async testConnections(): Promise<ConnectionReport> {
+    return trace('connections.test', {}, async (ctx) => {
+      const settings = await this.deps.settings.load();
+      const check = async (build: () => Promise<{ check(): Promise<Record<string, unknown>> }>): Promise<CheckResult> => {
+        try {
+          const info = await (await build()).check();
+          return { ok: true, info, error: null };
+        } catch (error) {
+          const app = asAppError(error);
+          log.error('connections.failed', app.spec.title, {}, error);
+          return { ok: false, info: null, error: app.view(ctx.ref) };
+        }
+      };
+      const tracker = await check(() => this.deps.adapters.tracker(settings, this.deps.secrets));
+      const codeHost = await check(() => this.deps.adapters.codeHost(settings, this.deps.secrets));
+      const engines = await Promise.all(this.deps.engines.map(async (e) => ({ name: e.name, ...(await e.availability()) })));
+      log.info('connections.tested', 'Connection test finished', { tracker: tracker.ok, codeHost: codeHost.ok, engines: engines.map((e) => `${e.name}:${e.available}`) });
+      return { tracker, codeHost, engines, ref: ctx.ref };
+    });
+  }
+
+  // ---------------------------------------------------------------- reads
+
+  listFindings(query: FindingListQuery): FindingList {
+    return this.deps.store.listFindings(query);
+  }
+
+  findingDetail(key: string): FindingDetail {
+    const detail = this.deps.store.findingDetail(key);
+    if (!detail) throw new AppError('E-APP-404', `finding ${key}`);
+    return detail;
+  }
+
+  artifactPath(ref: ArtifactRef): string {
+    return this.deps.artifacts.pathOf(ref);
+  }
+
+  diagnostics(query: string): QueryResult {
+    return this.deps.diagnostics.query(query);
+  }
+
+  environment(): Record<string, unknown> {
+    return { ...this.deps.environment(), logs: this.deps.diagnostics.describe(), settingsFile: this.deps.settings.location, secrets: this.deps.secrets.protection };
+  }
+
+  // ---------------------------------------------------------------- jobs
+
+  startJob(request: JobRequest): JobView {
+    switch (request.kind) {
+      case 'discover':
+        return this.jobs.start('discover', 'List findings', async (ctx) => {
+          ctx.step('Searching the issue tracker');
+          const settings = await this.deps.settings.load();
+          const tracker = await this.deps.adapters.tracker(settings, this.deps.secrets);
+          const result = await discoverFindings({ tracker, store: this.deps.store, clock: this.deps.clock }, settings);
+          return `${plural(result.matched, 'finding')} listed; ${result.rejected.length} other hits skipped`;
+        });
+      case 'sync':
+        return this.jobs.start('sync', `Sync ${plural(request.keys.length, 'finding')}`, (ctx) => this.syncKeys(ctx, request.keys, false));
+      case 'compare':
+        return this.jobs.start('compare', `Compare documents of ${plural(request.keys.length, 'finding')}`, (ctx) => this.compareKeys(ctx, request.keys));
+      case 'compareManual':
+        return this.jobs.start('compare', `Compare ${request.range.path}`, async (ctx) => {
+          ctx.step('Comparing chosen versions', 1);
+          const settings = await this.deps.settings.load();
+          const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+          const result = await buildDocumentChanges(this.documentDeps(codeHost), settings, request.key, request.range);
+          ctx.advance(request.key);
+          return `${plural(result.documents.length, 'document')} compared`;
+        });
+      case 'refresh':
+        return this.jobs.start('refresh', request.keys.length ? `Refresh ${plural(request.keys.length, 'finding')}` : 'Refresh all findings', async (ctx) => {
+          ctx.step('Searching the issue tracker');
+          const settings = await this.deps.settings.load();
+          const tracker = await this.deps.adapters.tracker(settings, this.deps.secrets);
+          await discoverFindings({ tracker, store: this.deps.store, clock: this.deps.clock }, settings);
+          const keys = request.keys.length ? request.keys : this.deps.store.findingKeys();
+          return this.syncKeys(ctx, keys, true);
+        });
+      default: {
+        const never: never = request;
+        throw new AppError('E-APP-400', `unknown job ${JSON.stringify(never)}`);
+      }
+    }
+  }
+
+  private documentDeps(codeHost: CodeHost) {
+    return { codeHost, store: this.deps.store, artifacts: this.deps.artifacts, engines: this.deps.engines, reader: this.deps.reader, empty: this.deps.empty, clock: this.deps.clock };
+  }
+
+  private async syncKeys(ctx: Parameters<Parameters<JobRunner['start']>[2]>[0], keys: readonly string[], thenCompare: boolean): Promise<string> {
+    const settings = await this.deps.settings.load();
+    const tracker = await this.deps.adapters.tracker(settings, this.deps.secrets);
+    const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+    ctx.step(thenCompare ? 'Syncing and comparing' : 'Syncing', keys.length);
+    let ok = 0;
+    for (const key of keys) {
+      try {
+        await syncFinding({ tracker, codeHost, store: this.deps.store, clock: this.deps.clock }, settings, key);
+        if (thenCompare) await buildDocumentChanges(this.documentDeps(codeHost), settings, key);
+        this.deps.store.setLastError(key, null);
+        ok++;
+      } catch (error) {
+        ctx.fail(key, error);
+        this.deps.store.setLastError(key, asAppError(error).view(currentRef()));
+      }
+      ctx.advance(key);
+    }
+    return `${ok} of ${plural(keys.length, 'finding')} synced${thenCompare ? ' and compared' : ''}`;
+  }
+
+  private async compareKeys(ctx: Parameters<Parameters<JobRunner['start']>[2]>[0], keys: readonly string[]): Promise<string> {
+    const settings = await this.deps.settings.load();
+    const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+    ctx.step('Comparing documents', keys.length);
+    let documents = 0;
+    let failed = 0;
+    for (const key of keys) {
+      try {
+        const result = await buildDocumentChanges(this.documentDeps(codeHost), settings, key);
+        documents += result.documents.length;
+        failed += result.documents.filter((d) => d.status === 'failed').length;
+      } catch (error) {
+        ctx.fail(key, error);
+      }
+      ctx.advance(key);
+    }
+    return `${plural(documents, 'document')} compared${failed ? `, ${failed} failed` : ''}`;
+  }
+}
