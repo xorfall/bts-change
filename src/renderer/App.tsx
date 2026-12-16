@@ -39,8 +39,8 @@ const ICONS: Record<Place, ReactElement> = {
 };
 
 const PLACES: readonly { key: Place; label: string }[] = [
-  { key: 'findings', label: 'Findings' },
   { key: 'review', label: 'Review items' },
+  { key: 'findings', label: 'Findings' },
   { key: 'diagnostics', label: 'Diagnostics' },
   { key: 'settings', label: 'Settings' },
 ];
@@ -64,7 +64,7 @@ export const App = () => {
 
   /** Opens Diagnostics on one operation: used by every "ref" link. */
   const showRef = useCallback((ref: string) => nav.push({ place: 'diagnostics', diagnosticsQuery: `ref:${ref} order:asc` }), [nav]);
-  const openFinding = useCallback((key: string) => nav.push({ place: 'findings', finding: key, findingTab: null }), [nav]);
+  const openFinding = useCallback((key: string, tab?: 'documents' | 'development') => nav.push({ place: 'findings', finding: key, findingTab: tab ?? null }), [nav]);
 
   return (
     <div className={`shell${compact ? ' is-rail-compact' : ''}`}>

@@ -25,3 +25,22 @@ export const CHANGE_KIND_WORDS: Record<string, { mark: MarkKind; label: string }
   moved: { mark: 'none', label: 'Moved' },
   format: { mark: 'unknown', label: 'Formatting' },
 };
+
+/** Every review item state: its mark, its words in the list and in filters. */
+export const AI_STATE_WORDS: Record<'here' | 'elsewhere' | 'nocommit' | 'notcompared' | 'failed' | 'nofinding' | 'notype', { mark: MarkKind; label: string; short: string }> = {
+  here: { mark: 'ok', label: 'Changed in its section', short: 'Changed' },
+  elsewhere: { mark: 'warn', label: 'Changed elsewhere only', short: 'Elsewhere' },
+  nocommit: { mark: 'warn', label: 'Finding has no commit', short: 'No commit' },
+  notcompared: { mark: 'unknown', label: 'Not compared yet', short: 'Not compared' },
+  failed: { mark: 'failed', label: 'Compare failed', short: 'Failed' },
+  nofinding: { mark: 'failed', label: 'No finding in the tracker', short: 'No finding' },
+  notype: { mark: 'unknown', label: 'Document type not read', short: 'Type not read' },
+};
+
+/** How the change of a review item was found. */
+export const BASIS_WORDS: Record<'caption' | 'section' | 'title' | 'none', string> = {
+  caption: 'matched by table or figure caption',
+  section: 'matched by section number',
+  title: 'matched by heading title',
+  none: 'not matched',
+};

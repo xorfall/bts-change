@@ -28,7 +28,8 @@ export interface Location {
   readonly diagnosticsQuery: string | null;
 }
 
-export const START: Location = { place: 'findings', finding: null, findingTab: null, reviewItem: null, diagnosticsQuery: null };
+/** The app opens on the review items: the list of AIs is the primary view. */
+export const START: Location = { place: 'review', finding: null, findingTab: null, reviewItem: null, diagnosticsQuery: null };
 
 const PLACE_WORDS: Record<Place, string> = { findings: 'Findings', review: 'Review items', diagnostics: 'Diagnostics', settings: 'Settings' };
 const HISTORY_LIMIT = 100;

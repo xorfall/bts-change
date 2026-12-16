@@ -76,7 +76,7 @@ export const ImportDialog = ({ onClose, onImported, onShowRef }: { onClose: () =
   const runImport = async (): Promise<void> => {
     if (!file || !preview) return;
     setImporting(true);
-    const answer = await call('importReview', file.token, { ...options, ...(preview.docType ? { docType: preview.docType } : {}) });
+    const answer = await call('importReview', file.token, options);
     setImporting(false);
     if (answer.ok) onImported();
     else setError(answer.error);
@@ -110,12 +110,23 @@ export const ImportDialog = ({ onClose, onImported, onShowRef }: { onClose: () =
             </div>
           ) : null}
           <div className="field">
-            <label>Document type</label>
+            <label>Document types</label>
             <div>
-              <Segmented label="Document type" value={p.docType ?? ''} onChange={(docType) => setOptions({ ...options, docType })} options={p.docTypes.map((t) => ({ value: t, label: t }))} />
-              <div className="field-hint">{p.guessedDocType ? `Guessed ${p.guessedDocType} from the document name or number` : 'Not guessed: choose the type these items belong to'}</div>
+              <div className="chips">{p.types.map((t) => <span key={t.docType} className="chip"><span className="mono">{t.docType}</span>&nbsp;{t.items}</span>)}</div>
+              <div className="field-hint">Read from each row's document name or number</div>
             </div>
           </div>
+          {p.unknown.length ? (
+            <div className="field">
+              <label>Type not read</label>
+              <div>
+                <div className="change-line"><Mark kind="warn" label={`${plural(p.unknown.reduce((n, u) => n + u.items, 0), 'item')} of ${p.unknown.map((u) => `"${u.document}"`).join(', ')}`} /></div>
+                <Segmented label="Type for these rows" value={p.fallbackType ?? ''} onChange={(docType) => setOptions({ ...options, ...(docType ? { docType } : { docType: undefined }) })}
+                  options={[{ value: '', label: 'Leave as not known' }, ...p.docTypes.map((t) => ({ value: t, label: t }))]} />
+                <div className="field-hint">Or add the type to Settings › Title pattern › Document types</div>
+              </div>
+            </div>
+          ) : null}
           <div className="import-preview" aria-busy={loading}>
             {p.missing.length ? <Mark kind="failed" label={`Columns not found: ${p.missing.join(', ')}. Choose them under Columns.`} />
               : p.itemCount ? (
@@ -125,12 +136,12 @@ export const ImportDialog = ({ onClose, onImported, onShowRef }: { onClose: () =
                     <span className="section-meta">rows {(p.headerRow ?? 0) + 2}–{p.sheets.find((s) => s.name === p.sheet)?.rows ?? ''} of {p.sheet}</span>
                   </div>
                   {p.sameFileAsCurrent ? <Mark kind="none" label="This is the same file as the current import" /> : null}
-                  {changes === null ? <Mark kind="ok" label={`First import of ${p.docType ?? 'this type'}`} />
+                  {changes === null ? <Mark kind="ok" label="First import" />
                     : changes && changes.length ? (
                       <Disclosure title={`Against the current import: +${n('added')} added · −${n('removed')} removed · ${n('changed')} changed`}>
                         {changes.map((c) => (
                           <div key={`${c.kind}${c.itemNo}`} className="change-line">
-                            <Mark kind={c.kind === 'removed' ? 'failed' : c.kind === 'added' ? 'ok' : 'running'} label={`Item ${c.itemNo} ${c.kind}`} />
+                            <Mark kind={c.kind === 'removed' ? 'failed' : c.kind === 'added' ? 'ok' : 'running'} label={`${c.docType || '?'} ${c.itemNo} ${c.kind}`} />
                             {c.fields.length ? <span className="ui-muted">{c.fields.join(', ')}</span> : null}
                           </div>
                         ))}
@@ -138,7 +149,7 @@ export const ImportDialog = ({ onClose, onImported, onShowRef }: { onClose: () =
                     ) : <Mark kind="ok" label="No change against the current import" />}
                   <div className="sample">
                     {p.sample.map((item) => (
-                      <div key={item.itemNo} className="change-line"><span className="mono">{item.itemNo}</span><span className="ui-muted">{item.section}</span><span className="strip-line">{(item.parts[0]?.comment ?? item.comment).split('\n')[0]}</span>{item.parts.length > 1 ? <span className="chip parts-chip">{item.parts.length} comments</span> : null}</div>
+                      <div key={`${item.docType}${item.itemNo}`} className="change-line"><span className="mono">{item.docType || '?'} {item.itemNo}</span><span className="ui-muted">{item.section}</span><span className="strip-line">{(item.parts[0]?.comment ?? item.comment).split('\n')[0]}</span>{item.parts.length > 1 ? <span className="chip parts-chip">{item.parts.length} comments</span> : null}</div>
                     ))}
                   </div>
                 </>
