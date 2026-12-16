@@ -35,6 +35,9 @@ const memoryStore = (commits: Commit[] = []) => {
     saveDocumentChange: (r: DocumentChangeRecord) => { saved.documents.push(r); return saved.documents.length; },
     setLastError: (_k: string, e: unknown) => { saved.errors.push(e); },
     documentChange: (id: number) => ({ ...saved.documents[id - 1], id }),
+    findingDetail: () => null,
+    knownRepos: () => [],
+    saveMessageLinks: () => undefined,
   } as unknown as FindingStore;
   return { store, saved };
 };
@@ -128,6 +131,52 @@ describe('syncFinding', () => {
     // Assert
     expect(result.problems[0]).toContain('E-HOST-404');
     expect(saved.development?.commits).toHaveLength(1);
+  });
+});
+
+describe('syncFinding and the links in the messages', () => {
+  const BASE = 'https://code.example.test';
+  const linkTo = (id: string): string => `${BASE}/projects/DOC/repos/documents/commits/${id}`;
+  const setup = (comments: string[]) => {
+    const settingsWithHost: Settings = { ...settings(), codeHost: { ...settings().codeHost, baseUrl: BASE } };
+    const saved: { links: { commit: Commit }[] } = { links: [] };
+    const { store } = memoryStore();
+    const detail = {
+      finding: { descriptionRaw: '', reporter: null, created: '2026-11-01T00:00:00.000Z' },
+      activities: comments.map((body, i) => ({ kind: 'comment', sourceId: String(i), author: 'Alex Doe', created: '2026-11-02T00:00:00.000Z', body, changes: [], timeSpentSeconds: null })),
+    };
+    Object.assign(store, {
+      findingDetail: () => detail,
+      knownRepos: () => [repo],
+      saveMessageLinks: (_k: string, links: { commit: Commit }[]) => { saved.links = links; },
+    });
+    const tracker = {
+      finding: async () => ({ key: 'DEMO-1', id: '1', summary: 'Sample Review ABC//AI-12, 13', descriptionRaw: '' } as unknown as Finding),
+      activities: async () => [],
+      development: async (): Promise<Development> => ({ commits: [], pullRequests: [], branches: [], problems: [] }),
+    } as unknown as IssueTracker;
+    const host = codeHost({ commit: async (_r, id) => commit(id, '1', 'x', 'MODIFY', { files: [], filesComplete: false, parents: ['p'] }) });
+    return { run: () => syncFinding({ tracker, codeHost: host, store, clock }, settingsWithHost, 'DEMO-1'), saved };
+  };
+
+  it('should link a commit named in a comment by itself', async () => {
+    // Arrange
+    const { run, saved } = setup([`AI-12 düzeltildi: ${linkTo('aaaaaaa1')}`]);
+    // Act
+    const result = await run();
+    // Assert
+    expect(result.fromMessages).toBe(1);
+    expect(saved.links.map((l) => [l.commit.id, l.commit.filesComplete])).toEqual([['aaaaaaa1', true]]);
+  });
+
+  it('should leave a link whose line names only another finding\'s items to Find commits', async () => {
+    // Arrange
+    const { run, saved } = setup([`AI-40 için: ${linkTo('aaaaaaa2')}`]);
+    // Act
+    const result = await run();
+    // Assert
+    expect(result.fromMessages).toBe(0);
+    expect(saved.links).toEqual([]);
   });
 });
 

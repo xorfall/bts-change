@@ -61,9 +61,10 @@ export interface FindingList {
 export interface CommitView extends Commit {
   /** Files that are documents under the settings' filter. */
   readonly documentPaths: readonly string[];
-  /** Who linked it: the tracker's development panel, or the user by hand. */
-  readonly linkedBy: 'tracker' | 'manual';
-  /** For a link made by hand: why the commit was proposed. */
+  /** Who linked it: the tracker's development panel, sync from a link in the finding's
+   * messages, or the user by hand. */
+  readonly linkedBy: 'tracker' | 'message' | 'manual';
+  /** For a link not made by the tracker: why (the message that named it, the ranking reasons). */
   readonly linkReasons: readonly { readonly points: number; readonly words: string }[];
 }
 

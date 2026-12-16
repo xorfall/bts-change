@@ -514,7 +514,7 @@ export const ISSUES: readonly FakeIssue[] = [
     },
     comments: [
       { id: '20001', author: SAM, body: 'Please answer items 12 and 13 in the ABC document.', created: utc('2026-11-02T07:00:00Z') },
-      { id: '20002', author: ALEX, body: 'Item 12 is done in the first commit; item 13 follows.', created: utc('2026-11-03T09:30:00Z') },
+      { id: '20002', author: ALEX, body: `Item 12 is done in the first commit; item 13 follows.\nAI-40 için ek ifade düzeltmesi: {BITBUCKET}/projects/DOC/repos/documents/commits/${C.c2}\nSee also https://example.org/projects/X/repos/y/commits/abcdef1.`, created: utc('2026-11-03T09:30:00Z') },
       { id: '20003', author: SAM, body: 'Checked both items. Değişiklikler uygun görüldü.', created: utc('2026-11-08T08:45:00Z') },
     ],
     histories: [
@@ -549,7 +549,7 @@ export const ISSUES: readonly FakeIssue[] = [
     },
     comments: [
       { id: '20101', author: ALEX, body: 'The DEF document does not exist yet; please create it.', created: utc('2026-11-07T08:10:00Z') },
-      { id: '20102', author: SAM, body: 'Created in pull request #1.', created: utc('2026-11-12T15:10:00Z') },
+      { id: '20102', author: SAM, body: 'Created in pull request #1. Work branch: {BITBUCKET}/projects/DOC/repos/documents/browse?at=refs%2Fheads%2Ffeature%2FDEMO-2-def', created: utc('2026-11-12T15:10:00Z') },
     ],
     histories: [
       { id: '30101', author: SAM, created: utc('2026-11-08T08:00:00Z'), items: [status('Open', 'In Progress')] },
@@ -575,7 +575,7 @@ export const ISSUES: readonly FakeIssue[] = [
       customfield_10103: [option('10230', 'Yes'), option('10232', 'Partly')],
     },
     comments: [
-      { id: '20201', author: SAM, body: 'Pull request #2 needs one more change in the GHI table.', created: utc('2026-11-13T08:00:00Z') },
+      { id: '20201', author: SAM, body: 'Pull request #2 needs one more change in the GHI table: [PR for AI-7, 8|{BITBUCKET}/projects/DOC/repos/documents/pull-requests/2/overview].', created: utc('2026-11-13T08:00:00Z') },
     ],
     histories: [
       { id: '30201', author: ALEX, created: utc('2026-11-10T08:00:00Z'), items: [status('Open', 'In Progress')] },

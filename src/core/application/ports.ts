@@ -44,8 +44,9 @@ export interface CodeHost {
    * newest first. */
   commitsTouching(repo: RepoRef, path: string, sinceExclusive: string | null, until: string): Promise<string[]>;
   /** Recent commits of a repository (optionally only those that changed `path`), newest first,
-   * at most `limit`, none older than `notBefore`. Full commit data except the file list. */
-  listCommits(repo: RepoRef, options: { path?: string | null; limit: number; notBefore?: string | null }): Promise<Commit[]>;
+   * at most `limit`, none older than `notBefore`, from `until` (a branch or commit; default the
+   * repository's default branch). Full commit data except the file list. */
+  listCommits(repo: RepoRef, options: { path?: string | null; limit: number; notBefore?: string | null; until?: string | null }): Promise<Commit[]>;
   /** Commits of one pull request, newest first. */
   pullRequestCommits(repo: RepoRef, prNumber: number): Promise<Commit[]>;
   /** Server info / who am I; throws on failure. */

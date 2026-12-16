@@ -228,4 +228,11 @@ export const MIGRATION_4 = `
   ALTER TABLE review_item ADD COLUMN document_key TEXT NOT NULL DEFAULT '';
 `;
 
-export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4];
+/**
+ * 5: where a link outside the tracker's development came from: 'manual' (the user pressed
+ * Link), 'message' (sync followed a link written in the finding's messages), 'dismissed' (the
+ * user unlinked a message link; sync does not bring it back).
+ */
+export const MIGRATION_5 = `ALTER TABLE manual_link ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5];

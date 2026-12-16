@@ -13,6 +13,7 @@
 import { rankCandidate, rankCandidates, type CandidateReason, type RankedCommit } from '../domain/commitCandidates.ts';
 import { repoKey, type Commit, type RepoRef } from '../domain/models.ts';
 import { acceptsDocument } from '../domain/ranges.ts';
+import { reasonsOfLink, resolveNamedLinks, type NamedLink } from './messageCommits.ts';
 import { AppError, asAppError } from '../errors.ts';
 import { getLogger, withBaggage } from '../observability/log.ts';
 import type { FindingStore } from './findingStore.ts';
@@ -33,8 +34,12 @@ export interface CandidateSearch {
   readonly lookBackDays?: number | undefined;
 }
 
+export type { NamedLink };
+
 export interface CandidateResult {
   readonly key: string;
+  /** Links to the code host written in the finding's description, comments and work logs. */
+  readonly named: readonly NamedLink[];
   readonly candidates: readonly (RankedCommit & { readonly touchesDocument: boolean | null })[];
   readonly searched: readonly { readonly repo: string; readonly path: string | null; readonly commits: number; readonly problem: string | null }[];
   readonly notBefore: string | null;
@@ -57,7 +62,7 @@ export const findCommitCandidates = (deps: LinkDeps, settings: Settings, key: st
     const repos: RepoRef[] = search.repos?.length
       ? search.repos.map((k) => known.find((r) => repoKey(r) === k) ?? { projectKey: k.split('/')[0] ?? k, slug: k.split('/')[1] ?? '', name: '', url: '' })
       : known;
-    if (!repos.length) throw new AppError('E-APP-400', 'no repository is known yet; sync a finding with development first or name a repository');
+    // With no repository known yet, only the links written in the messages can be followed.
     const paths: (string | null)[] = search.path !== undefined ? [search.path]
       : (finding.docType ? deps.store.documentPathsByType().get(finding.docType) : undefined) ?? [null];
     const days = search.lookBackDays ?? LOOK_BACK_DAYS;
@@ -85,11 +90,26 @@ export const findCommitCandidates = (deps: LinkDeps, settings: Settings, key: st
       }
     }
 
+    // Links written in the finding's messages: deterministic, so they come first.
+    const { links: named, commits: namedCommits } = await resolveNamedLinks(deps, settings, key, known, notBefore);
+    const namedReasons = new Map<string, CandidateReason[]>();
+    for (const link of named) {
+      const reasons = reasonsOfLink(link, finding.items, settings.titlePattern.itemPrefix, key);
+      for (const id of link.commitIds) namedReasons.set(id, [...(namedReasons.get(id) ?? []), ...reasons]);
+    }
+    for (const link of named) {
+      for (const id of link.commitIds) {
+        if ([...found.values()].some((f) => f.commit.id === id)) continue;
+        const commit = namedCommits.get(id);
+        if (commit) found.set(`${repoKey(commit.repo)}#${id}`, { commit, byPath: false });
+      }
+    }
+
     const facts = { key, docType: finding.docType, items: finding.items, itemPrefix: settings.titlePattern.itemPrefix, created: finding.created, updated: finding.updated, people: finding.people };
     const ranked = [...found.values()]
       .filter(({ commit }) => !already.has(commit.id))
       .map(({ commit, byPath }) => ({
-        ranked: rankCandidate(commit, facts, { touchesDocument: byPath, linkedTo: (owners.get(commit.id) ?? []).filter((k) => k !== key) }),
+        ranked: withNamed(rankCandidate(commit, facts, { touchesDocument: byPath, linkedTo: (owners.get(commit.id) ?? []).filter((k) => k !== key) }), namedReasons.get(commit.id)),
         touchesDocument: byPath ? true : null as boolean | null,
       }));
     // Read the file lists of the best commits found without a path, to credit document changes.
@@ -100,7 +120,7 @@ export const findCommitCandidates = (deps: LinkDeps, settings: Settings, key: st
         const touches = files.some((f) => documentOfType(f.path, finding.docType, settings));
         entry.touchesDocument = touches;
         if (touches) {
-          entry.ranked = rankCandidate({ ...entry.ranked.commit, files, filesComplete: true }, facts, { touchesDocument: true, linkedTo: entry.ranked.linkedTo });
+          entry.ranked = withNamed(rankCandidate({ ...entry.ranked.commit, files, filesComplete: true }, facts, { touchesDocument: true, linkedTo: entry.ranked.linkedTo }), namedReasons.get(entry.ranked.commit.id));
         }
       } catch (error) {
         log.warn('candidates.files_failed', 'File list could not be read', { commit: entry.ranked.commit.displayId }, asAppError(error).code);
@@ -108,9 +128,13 @@ export const findCommitCandidates = (deps: LinkDeps, settings: Settings, key: st
     }
     const byId = new Map(ranked.map((r) => [r.ranked.commit.id, r.touchesDocument]));
     const candidates = rankCandidates(ranked.map((r) => r.ranked), 100).map((r) => ({ ...r, touchesDocument: byId.get(r.commit.id) ?? null }));
-    sp.note({ repos: repos.length, paths: paths.length, listed: found.size, candidates: candidates.length, best: candidates[0]?.score ?? null });
-    return { key, candidates, searched, notBefore };
+    sp.note({ repos: repos.length, paths: paths.length, listed: found.size, candidates: candidates.length, best: candidates[0]?.score ?? null, named: named.length });
+    return { key, named, candidates, searched, notBefore };
   }));
+
+/** Adds the reasons of the messages that name a commit; a named commit is never dropped. */
+const withNamed = (ranked: RankedCommit, reasons: readonly CandidateReason[] | undefined): RankedCommit =>
+  reasons?.length ? { ...ranked, reasons: [...reasons, ...ranked.reasons], score: ranked.score + reasons.reduce((n, r) => n + r.points, 0) } : ranked;
 
 export const linkCommit = (deps: LinkDeps, key: string, repo: RepoRef, commitId: string, score: number | null, reasons: readonly CandidateReason[]): Promise<void> =>
   withBaggage({ finding: key }, () => log.span('link', { key, repo: repoKey(repo), commit: commitId }, async () => {

@@ -167,3 +167,31 @@ describe('commits linked by hand', () => {
     expect(hits.every((h) => h.reason.length > 0)).toBe(true);
   });
 });
+
+describe('code host links written in the messages', () => {
+  it('should follow a commit link of a comment and propose it, lowered when it names another finding\'s item', async () => {
+    // Arrange
+    const foreign = core.findingDetail('DEMO-1').documents[0]?.foreignCommits[0] as string;
+    // Act
+    const result = await core.findCommitCandidates('DEMO-1', {});
+    // Assert
+    const link = result.named.find((l) => l.kind === 'commit');
+    expect(link).toMatchObject({ commitIds: [foreign], items: [40], itemsOnLine: true, problem: null, source: { kind: 'comment' } });
+    expect(result.named.some((l) => l.url.includes('example.org'))).toBe(false);
+    expect(result.candidates[0]?.commit.id).toBe(foreign);
+    expect(result.candidates[0]?.reasons.map((r) => r.words)).toEqual(expect.arrayContaining([expect.stringMatching(/^Named in a comment by /), 'The message names AI-40, not items of DEMO-1']));
+    // Sync left it to Find commits: a link naming only another finding's item is not linked by itself.
+    expect(core.findingDetail('DEMO-1').commits.some((c) => c.id === foreign)).toBe(false);
+  });
+
+  it('should follow a pull request link and a branch link', async () => {
+    // Arrange / Act
+    const pr = await core.findCommitCandidates('DEMO-3', {});
+    const branch = await core.findCommitCandidates('DEMO-2', {});
+    // Assert
+    expect(pr.named[0]).toMatchObject({ kind: 'pull_request', prNumber: 2, items: [7, 8] });
+    expect(pr.named[0]?.commitIds.length).toBeGreaterThan(0);
+    expect(branch.named[0]).toMatchObject({ kind: 'branch', branch: 'feature/DEMO-2-def' });
+    expect(branch.named[0]?.problem ?? branch.named[0]?.commitIds.length).toBeTruthy();
+  });
+});

@@ -98,14 +98,14 @@ export class BitbucketServer implements CodeHost {
    * commits or at the first commit older than `notBefore` (ISO time), whichever comes first.
    * Used to propose candidate commits for a finding the tracker links none to.
    */
-  async listCommits(repo: RepoRef, options: { path?: string | null; limit: number; notBefore?: string | null }): Promise<Commit[]> {
-    const fields = { repo: `${repo.projectKey}/${repo.slug}`, path: options.path ?? null, limit: options.limit, notBefore: options.notBefore ?? null };
+  async listCommits(repo: RepoRef, options: { path?: string | null; limit: number; notBefore?: string | null; until?: string | null }): Promise<Commit[]> {
+    const fields = { repo: `${repo.projectKey}/${repo.slug}`, path: options.path ?? null, limit: options.limit, notBefore: options.notBefore ?? null, until: options.until ?? null };
     return log.span('list_commits', fields, async (sp) => {
       const out: Commit[] = [];
       const floor = options.notBefore ? Date.parse(options.notBefore) : Number.NEGATIVE_INFINITY;
       let pages = 0;
       for (let start: number | null = 0; start !== null && out.length < options.limit;) {
-        const page = readPage(await this.http.getJson(`${repoApiPath(repo)}/commits`, { path: options.path ?? undefined, start, limit: Math.min(this.pageSize, 100) }), 'commits');
+        const page = readPage(await this.http.getJson(`${repoApiPath(repo)}/commits`, { path: options.path ?? undefined, until: options.until ?? undefined, start, limit: Math.min(this.pageSize, 100) }), 'commits');
         pages++;
         let older = false;
         for (const [i, value] of page.values.entries()) {

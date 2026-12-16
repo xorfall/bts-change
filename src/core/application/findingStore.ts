@@ -140,7 +140,10 @@ export interface FindingStore {
 
   /** Links a commit by hand; the commit row is stored or completed first. */
   linkCommit(key: string, commit: Commit, linkedAt: string, score: number | null, reasons: readonly CandidateReason[]): void;
+  /** Removes a link made by hand; a link made from the messages is remembered as dismissed. */
   unlinkCommit(key: string, repoKey: string, commitId: string): void;
+  /** Replaces the commits sync linked from the finding's messages (dismissed ones stay out). */
+  saveMessageLinks(key: string, links: readonly { readonly commit: Commit; readonly reasons: readonly CandidateReason[] }[], at: string): void;
   manualLinks(key: string): ManualLink[];
   /** Every commit linked to any finding (tracker or by hand): commit id -> finding keys. */
   linkedCommitOwners(): Map<string, string[]>;

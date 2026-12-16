@@ -219,7 +219,8 @@ export const startFakeRemote = async (options: FakeRemoteOptions = {}): Promise<
 
   const commentJson = (issue: FakeIssue, comment: FakeIssue['comments'][number]) => ({
     self: `${urls().jira}/rest/api/2/issue/${issue.id}/comment/${comment.id}`, id: comment.id, author: person(comment.author),
-    body: comment.body, updateAuthor: person(comment.author), created: jiraTimeOf(comment.created), updated: jiraTimeOf(comment.created),
+    // Comments may hold links to the code host: {BITBUCKET} stands for its address on this run.
+    body: comment.body.split('{BITBUCKET}').join(urls().bitbucket), updateAuthor: person(comment.author), created: jiraTimeOf(comment.created), updated: jiraTimeOf(comment.created),
   });
 
   const historyJson = (history: FakeIssue['histories'][number]) => ({
