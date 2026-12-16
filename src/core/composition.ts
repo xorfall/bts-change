@@ -32,6 +32,7 @@ import { FileArtifactStore } from './infrastructure/store/fileArtifactStore.ts';
 import { SqliteFindingStore } from './infrastructure/store/sqliteStore.ts';
 import { FileSecretStore, JsonSettingsRepository, type SecretCipher } from './infrastructure/settingsFiles.ts';
 import { JiraDataCenter } from './infrastructure/tracker/index.ts';
+import { readWorkbook } from './infrastructure/xlsx/index.ts';
 
 export interface CoreOptions {
   readonly dataDir: string;
@@ -124,6 +125,9 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
     adapters,
     engines,
     reader: new DocxTrackedChangeReader(),
+    // Merged cells are NOT filled: a merged No cell spans the rows of one item, and the review
+    // parser joins the rows below a number into that item.
+    workbooks: { read: async (bytes) => (await readWorkbook(bytes)).sheets.map((s) => ({ name: s.name, hidden: s.hidden, rows: s.rows })) },
     empty: { emptyOf: (bytes) => makeEmptyBase(bytes) },
     clock: { nowIso: () => new Date().toISOString() },
     diagnostics: new LogDiagnostics(path.join(logsDir, 'logs.sqlite'), logsDir, flushLogs),

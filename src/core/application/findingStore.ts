@@ -4,7 +4,9 @@
  */
 
 import type { ErrorView } from '../errors.ts';
-import type { Activity, ChangeItem, ChangeStats, Commit, Development, Finding, IssueSummary, RangeStrategy, TitleMatch } from '../domain/models.ts';
+import type { Activity, ChangeItem, ChangeStats, Commit, Development, Finding, IssueSummary, RangeStrategy, RepoRef, TitleMatch } from '../domain/models.ts';
+import type { CandidateReason } from '../domain/commitCandidates.ts';
+import type { ColumnMapping, ItemChange, ParsedReviewItem, ParseProblem } from '../domain/reviewItems.ts';
 import type { ArtifactRef } from './ports.ts';
 import type { FindingDetail, FindingList, FindingListQuery } from './views.ts';
 
@@ -13,8 +15,74 @@ export interface DiscoveryRecord {
   readonly jql: string;
   readonly scanned: number;
   readonly matched: number;
-  readonly rejected: readonly { readonly key: string; readonly summary: string }[];
+  readonly rejected: readonly SkippedHit[];
   readonly ref: string | null;
+}
+
+/** A search hit the title pattern did not accept, with the reason in words. */
+export interface SkippedHit {
+  readonly key: string;
+  readonly summary: string;
+  readonly status: string;
+  readonly url: string;
+  readonly reason: string;
+}
+
+export interface ReviewImportRecord {
+  readonly at: string;
+  readonly fileName: string;
+  readonly fileDigest: string;
+  readonly sheet: string;
+  readonly docType: string;
+  readonly headerRow: number;
+  readonly mapping: ColumnMapping;
+  readonly items: readonly ParsedReviewItem[];
+  readonly changes: readonly ItemChange[];
+  readonly problems: readonly ParseProblem[];
+  readonly ref: string | null;
+}
+
+export interface ReviewImportSummary {
+  readonly id: number;
+  readonly at: string;
+  readonly fileName: string;
+  readonly fileDigest: string;
+  readonly sheet: string;
+  readonly docType: string;
+  readonly itemCount: number;
+  readonly changes: readonly ItemChange[];
+  readonly problems: readonly ParseProblem[];
+  readonly current: boolean;
+  readonly ref: string | null;
+}
+
+export interface StoredReviewItem extends ParsedReviewItem {
+  readonly importId: number;
+  readonly docType: string;
+}
+
+/** What matching and candidate search need to know of a finding. */
+export interface FindingFacts {
+  readonly key: string;
+  readonly summary: string;
+  readonly docType: string | null;
+  readonly items: readonly number[];
+  readonly status: string;
+  readonly url: string;
+  readonly syncedAt: string | null;
+  readonly created: string | null;
+  readonly updated: string | null;
+  readonly people: readonly string[];
+  readonly commitCount: number;
+  readonly documentState: 'none' | 'ready' | 'partial' | 'failed';
+}
+
+export interface ManualLink {
+  readonly repoKey: string;
+  readonly commitId: string;
+  readonly linkedAt: string;
+  readonly score: number | null;
+  readonly reasons: readonly CandidateReason[];
 }
 
 export interface DocumentChangeRecord {
@@ -60,5 +128,24 @@ export interface FindingStore {
   /** Earlier compares of one document, newest first (without items). */
   documentHistory(findingKey: string, repoKey: string, path: string): { id: number; createdAt: string; engine: string | null; status: string; headCommit: string | null }[];
   documentChange(id: number): DocumentChangeRecord & { id: number } | null;
+  /** The search hits the newest discovery skipped. */
+  skippedHits(): SkippedHit[];
+
+  saveReviewImport(record: ReviewImportRecord): number;
+  /** Items of the newest import of each document type (or of one type). */
+  currentReviewItems(docType?: string): StoredReviewItem[];
+  reviewImports(): ReviewImportSummary[];
+  findingFacts(): FindingFacts[];
+
+  /** Links a commit by hand; the commit row is stored or completed first. */
+  linkCommit(key: string, commit: Commit, linkedAt: string, score: number | null, reasons: readonly CandidateReason[]): void;
+  unlinkCommit(key: string, repoKey: string, commitId: string): void;
+  manualLinks(key: string): ManualLink[];
+  /** Every commit linked to any finding (tracker or by hand): commit id -> finding keys. */
+  linkedCommitOwners(): Map<string, string[]>;
+  /** Repositories seen in any finding's development. */
+  knownRepos(): RepoRef[];
+  /** Document paths compared for findings of each document type. */
+  documentPathsByType(): Map<string, string[]>;
   close(): void;
 }

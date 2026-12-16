@@ -14,6 +14,10 @@
 
 import { z } from 'zod';
 import type { ConnectionReport, SettingsView } from '../core/application/coreService.ts';
+import type { CandidateResult } from '../core/application/commitLinks.ts';
+import type { ReviewImportSummary, SkippedHit } from '../core/application/findingStore.ts';
+import type { ReviewImportPreview } from '../core/application/reviewImport.ts';
+import type { Citation, ReviewList, ReviewRow } from '../core/application/reviewList.ts';
 import type { JobView } from '../core/application/jobs.ts';
 import type { CommitView, DocumentChangeView, FindingDetail, FindingList, FindingRow } from '../core/application/views.ts';
 import type { Activity, ChangeItem, PullRequest, Segment } from '../core/domain/models.ts';
@@ -26,6 +30,17 @@ const artifactRef = z.object({ digest: z.string().regex(/^[0-9a-f]{64}$/), size:
 const repoRef = z.object({ projectKey: z.string().min(1), slug: z.string().min(1), name: z.string(), url: z.string() });
 const issueKey = z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/);
 const secretValue = z.string().max(4096).nullable().optional();
+const fieldIndex = z.number().int().min(0).max(16_383).nullable();
+const importOptions = z.object({
+  sheet: z.string().max(200).optional(),
+  headerRow: z.number().int().min(0).max(200_000).optional(),
+  fields: z.object({
+    no: fieldIndex.optional(), project: fieldIndex.optional(), documentName: fieldIndex.optional(), documentNumber: fieldIndex.optional(),
+    reviewer: fieldIndex.optional(), section: fieldIndex.optional(), comment: fieldIndex.optional(), response: fieldIndex.optional(),
+  }).strict().optional(),
+  docType: z.string().max(50).optional(),
+}).strict();
+const reason = z.object({ points: z.number().int(), words: z.string().max(300) });
 
 export const REQUESTS = {
   settings: z.tuple([]),
@@ -53,6 +68,18 @@ export const REQUESTS = {
     z.object({ kind: z.literal('compareManual'), key: issueKey, range: z.object({ repo: repoRef, path: z.string().min(1), baseCommit: z.string().regex(/^[0-9a-f]{7,64}$/i).nullable(), headCommit: z.string().regex(/^[0-9a-f]{7,64}$/i) }) }),
   ])]),
   jobs: z.tuple([]),
+  skippedHits: z.tuple([]),
+  reviewList: z.tuple([]),
+  pickReviewFile: z.tuple([]),
+  previewReviewImport: z.tuple([z.string().uuid(), importOptions]),
+  importReview: z.tuple([z.string().uuid(), importOptions]),
+  findCommitCandidates: z.tuple([issueKey, z.object({
+    repos: z.array(z.string().max(200)).max(100).optional(),
+    path: z.string().max(1000).nullable().optional(),
+    lookBackDays: z.number().int().min(0).max(3650).optional(),
+  }).strict()]),
+  linkCommit: z.tuple([issueKey, repoRef, z.string().regex(/^[0-9a-f]{7,64}$/i), z.number().int().nullable(), z.array(reason).max(50)]),
+  unlinkCommit: z.tuple([issueKey, z.string().max(200), z.string().regex(/^[0-9a-f]{7,64}$/i)]),
   diagnostics: z.tuple([z.string().max(2000)]),
   environment: z.tuple([]),
   recentLogs: z.tuple([z.number().int().min(1).max(2000)]),
@@ -85,6 +112,14 @@ export interface Answers {
   findingDetail: FindingDetail;
   startJob: JobView;
   jobs: { readonly current: JobView | null; readonly history: readonly JobView[] };
+  skippedHits: readonly SkippedHit[];
+  reviewList: ReviewList;
+  pickReviewFile: { readonly token: string; readonly fileName: string } | null;
+  previewReviewImport: ReviewImportPreview;
+  importReview: ReviewImportSummary;
+  findCommitCandidates: CandidateResult;
+  linkCommit: null;
+  unlinkCommit: null;
   diagnostics: QueryResult;
   environment: Record<string, unknown>;
   recentLogs: readonly RecentLog[];
@@ -94,14 +129,17 @@ export interface Answers {
   logFromWindow: null;
 }
 
-export { INVOKE_CHANNEL, JOB_CHANNEL } from './channels.ts';
+export { INVOKE_CHANNEL, JOB_CHANNEL, NAV_CHANNEL } from './channels.ts';
 
 /** What the preload script exposes as `window.bts`. */
 export interface BtsBridge {
   invoke<M extends Method>(method: M, ...args: Args<M>): Promise<Result<Answers[M]>>;
   onJob(listener: (job: JobView) => void): () => void;
+  /** Navigation commands from the system (Windows' browser-back command): "back". */
+  onNavigate(listener: (command: 'back') => void): () => void;
   /** Facts the window needs before its first call (platform for key labels). */
   readonly platform: string;
 }
 
+export type { CandidateResult, Citation, ReviewImportPreview, ReviewImportSummary, ReviewList, ReviewRow, SkippedHit };
 export type { Activity, ChangeItem, CommitView, ConnectionReport, DocumentChangeView, ErrorView, FindingDetail, FindingList, FindingRow, JobView, PullRequest, QueryResult, Segment, SettingsView };

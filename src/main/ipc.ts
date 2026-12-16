@@ -7,7 +7,8 @@
  */
 
 import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
-import { copyFile } from 'node:fs/promises';
+import { copyFile, readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
 import type { CoreService } from '../core/application/coreService.ts';
 import { AppError, asAppError } from '../core/errors.ts';
 import { getLogger, LEVELS, trace } from '../core/observability/log.ts';
@@ -15,11 +16,17 @@ import type { RingSink } from '../core/observability/sinks.ts';
 import { INVOKE_CHANNEL, JOB_CHANNEL, REQUESTS, type Answers, type Method, type Result } from '../shared/api.ts';
 
 const log = getLogger('ipc');
+const MAX_IMPORT_BYTES = 64 * 1_048_576;
 const ui = getLogger('ui');
 
 type Handlers = { [M in Method]: (...args: never[]) => Promise<Answers[M]> | Answers[M] };
 
-export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: () => string[]): void => {
+/** For offscreen pictures only: answers the file picker without a dialog. */
+export interface IpcOptions {
+  readonly pickFileFor?: (() => string | null) | undefined;
+}
+
+export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: () => string[], options: IpcOptions = {}): void => {
   const handlers: Handlers = {
     settings: () => core.settingsView(),
     saveSettings: (input: { settings: unknown; secrets: Record<string, string | null | undefined> }) =>
@@ -29,6 +36,35 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
     findingDetail: (key: string) => core.findingDetail(key),
     startJob: (request: never) => core.startJob(request),
     jobs: () => ({ current: core.jobs.current(), history: core.jobs.list() }),
+    skippedHits: () => core.skippedHits(),
+    reviewList: () => core.reviewList(),
+    pickReviewFile: async () => {
+      let file: string | undefined;
+      if (options.pickFileFor) file = options.pickFileFor() ?? undefined;
+      else {
+        const window = BrowserWindow.getFocusedWindow();
+        const dialogOptions = { properties: ['openFile' as const], filters: [{ name: 'Excel workbook', extensions: ['xlsx', 'xlsm'] }, { name: 'All files', extensions: ['*'] }] };
+        const choice = window ? await dialog.showOpenDialog(window, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
+        if (choice.canceled) return null;
+        file = choice.filePaths[0];
+      }
+      if (!file) return null;
+      if ((await stat(file)).size > MAX_IMPORT_BYTES) throw new AppError('E-APP-400', `the file is larger than ${MAX_IMPORT_BYTES / 1_048_576} MB`);
+      const fileName = path.basename(file);
+      log.info('review.picked', 'Review file picked', { fileName });
+      return { token: core.stageFile(fileName, new Uint8Array(await readFile(file))), fileName };
+    },
+    previewReviewImport: (token: string, options: never) => core.previewReviewImport(token, options),
+    importReview: (token: string, options: never) => core.importReview(token, options),
+    findCommitCandidates: (key: string, search: never) => core.findCommitCandidates(key, search),
+    linkCommit: async (key: string, repo: never, commitId: string, score: number | null, reasons: never) => {
+      await core.linkCommit(key, repo, commitId, score, reasons);
+      return null;
+    },
+    unlinkCommit: async (key: string, repo: string, commitId: string) => {
+      await core.unlinkCommit(key, repo, commitId);
+      return null;
+    },
     diagnostics: (query: string) => core.diagnostics(query),
     environment: () => core.environment(),
     recentLogs: (limit: number) => ring.recent(limit).map((r) => ({ ts: r.ts, lvl: r.lvl, comp: r.comp, event: r.event, msg: r.msg, ref: r.ref, code: r.code, finding: r.finding, durMs: r.durMs })),

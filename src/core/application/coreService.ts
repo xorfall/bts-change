@@ -6,7 +6,14 @@
  * operation, so a settings change applies to the next operation without a restart.
  */
 
-import type { ArtifactRef, ArtifactStore, Clock, CodeHost, EngineAvailability, IssueTracker, RedlineEngine, TrackedChangeReader } from './ports.ts';
+import { randomUUID } from 'node:crypto';
+import type { ArtifactRef, ArtifactStore, Clock, CodeHost, EngineAvailability, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
+import type { CandidateReason } from '../domain/commitCandidates.ts';
+import type { RepoRef } from '../domain/models.ts';
+import { findCommitCandidates, linkCommit, unlinkCommit, type CandidateResult, type CandidateSearch } from './commitLinks.ts';
+import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
+import { reviewList, type ReviewList } from './reviewList.ts';
+import type { ReviewImportSummary, SkippedHit } from './findingStore.ts';
 import { AppError, asAppError, type ErrorView } from '../errors.ts';
 import { currentRef, getLogger, trace } from '../observability/log.ts';
 import type { QueryResult } from '../observability/query.ts';
@@ -41,6 +48,7 @@ export interface CoreDeps {
   readonly adapters: AdapterFactory;
   readonly engines: readonly RedlineEngine[];
   readonly reader: TrackedChangeReader;
+  readonly workbooks: WorkbookReader;
   readonly empty: EmptyDocumentFactory;
   readonly clock: Clock;
   readonly diagnostics: DiagnosticsSource;
@@ -80,9 +88,19 @@ export type JobRequest =
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** A file the user picked, held in memory until it is imported (or 30 minutes pass). */
+interface StagedFile {
+  readonly name: string;
+  readonly bytes: Uint8Array;
+  readonly at: number;
+}
+
+const STAGED_FILE_MS = 30 * 60_000;
+
 export class CoreService {
   readonly jobs = new JobRunner();
   private readonly deps: CoreDeps;
+  private readonly staged = new Map<string, StagedFile>();
 
   constructor(deps: CoreDeps) {
     this.deps = deps;
@@ -145,6 +163,70 @@ export class CoreService {
     const detail = this.deps.store.findingDetail(key);
     if (!detail) throw new AppError('E-APP-404', `finding ${key}`);
     return detail;
+  }
+
+  /** The search hits the last listing skipped, with the reason for each. */
+  skippedHits(): SkippedHit[] {
+    return this.deps.store.skippedHits();
+  }
+
+  reviewList(): ReviewList {
+    return reviewList(this.deps.store);
+  }
+
+  // ---------------------------------------------------------------- review spreadsheets
+
+  /** Holds a picked file's bytes and returns a token; the window never handles paths. */
+  stageFile(name: string, bytes: Uint8Array): string {
+    const now = Date.now();
+    for (const [token, file] of this.staged) if (now - file.at > STAGED_FILE_MS) this.staged.delete(token);
+    const token = randomUUID();
+    this.staged.set(token, { name, bytes, at: now });
+    return token;
+  }
+
+  private stagedFile(token: string): StagedFile {
+    const file = this.staged.get(token);
+    if (!file) throw new AppError('E-APP-404', 'the picked file is no longer held; pick it again');
+    return file;
+  }
+
+  async previewReviewImport(token: string, options: ReviewImportOptions): Promise<ReviewImportPreview> {
+    return trace('review.preview', {}, async () => {
+      const file = this.stagedFile(token);
+      return previewReviewImport({ workbooks: this.deps.workbooks, store: this.deps.store, clock: this.deps.clock }, await this.deps.settings.load(), file.bytes, file.name, options);
+    });
+  }
+
+  async importReview(token: string, options: ReviewImportOptions): Promise<ReviewImportSummary> {
+    return trace('review.import', {}, async () => {
+      const file = this.stagedFile(token);
+      const summary = await importReview({ workbooks: this.deps.workbooks, store: this.deps.store, clock: this.deps.clock }, await this.deps.settings.load(), file.bytes, file.name, options);
+      this.staged.delete(token);
+      return summary;
+    });
+  }
+
+  // ---------------------------------------------------------------- commits linked by hand
+
+  async findCommitCandidates(key: string, search: CandidateSearch): Promise<CandidateResult> {
+    return trace('links.candidates', { finding: key }, async () => {
+      const settings = await this.deps.settings.load();
+      const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+      return findCommitCandidates({ codeHost, store: this.deps.store, clock: this.deps.clock }, settings, key, search);
+    });
+  }
+
+  async linkCommit(key: string, repo: RepoRef, commitId: string, score: number | null, reasons: readonly CandidateReason[]): Promise<void> {
+    return trace('links.link', { finding: key }, async () => {
+      const settings = await this.deps.settings.load();
+      const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+      await linkCommit({ codeHost, store: this.deps.store, clock: this.deps.clock }, key, repo, commitId, score, reasons);
+    });
+  }
+
+  async unlinkCommit(key: string, repo: string, commitId: string): Promise<void> {
+    return trace('links.unlink', { finding: key }, () => unlinkCommit({ store: this.deps.store }, key, repo, commitId));
   }
 
   artifactPath(ref: ArtifactRef): string {

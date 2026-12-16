@@ -65,6 +65,7 @@ const codeHost = (overrides: Partial<CodeHost> = {}): CodeHost => ({
   changes: async () => [{ path: 'docs/A.docx', changeType: 'MODIFY', srcPath: null }],
   fileAt: async () => new Uint8Array([1, 2, 3]),
   commitsTouching: async () => [],
+  listCommits: async () => [],
   pullRequestCommits: async () => [],
   check: async () => ({}),
   ...overrides,
@@ -83,7 +84,7 @@ describe('discoverFindings', () => {
     const result = await discoverFindings({ tracker, store, clock }, settings());
     // Assert
     expect(result.matched).toBe(1);
-    expect(result.rejected).toEqual([{ key: 'DEMO-2', summary: 'Other' }]);
+    expect(result.rejected).toEqual([{ key: 'DEMO-2', summary: 'Other', status: 'Open', url: '', reason: 'Does not start with the title prefix' }]);
     expect(saved.summaries).toHaveLength(1);
   });
 

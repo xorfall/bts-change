@@ -43,6 +43,9 @@ export interface CodeHost {
   /** Ids of commits reachable from `until` and not from `sinceExclusive` that changed `path`,
    * newest first. */
   commitsTouching(repo: RepoRef, path: string, sinceExclusive: string | null, until: string): Promise<string[]>;
+  /** Recent commits of a repository (optionally only those that changed `path`), newest first,
+   * at most `limit`, none older than `notBefore`. Full commit data except the file list. */
+  listCommits(repo: RepoRef, options: { path?: string | null; limit: number; notBefore?: string | null }): Promise<Commit[]>;
   /** Commits of one pull request, newest first. */
   pullRequestCommits(repo: RepoRef, prNumber: number): Promise<Commit[]>;
   /** Server info / who am I; throws on failure. */
@@ -93,6 +96,18 @@ export interface ArtifactStore {
   writeScratch(scratchPath: string, name: string, data: Uint8Array): Promise<string>;
   /** Absolute path of a file (not yet written) inside a scratch folder. */
   scratchPath(scratchPath: string, name: string): string;
+}
+
+export interface WorkbookSheet {
+  readonly name: string;
+  readonly hidden: boolean;
+  /** rows[r][c]: displayed text, '' when empty; row 0 is spreadsheet row 1. */
+  readonly rows: readonly (readonly string[])[];
+}
+
+/** Reads .xlsx workbooks. Throws E-IMP-001 (not a workbook) or E-IMP-003 (unreadable). */
+export interface WorkbookReader {
+  read(bytes: Uint8Array): Promise<readonly WorkbookSheet[]>;
 }
 
 export interface Clock {

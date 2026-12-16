@@ -9,8 +9,8 @@
  * that are filtered or joined on are real columns.
  */
 
-export const MIGRATIONS: readonly string[] = [
-  `
+/** 1: findings, activity, development, document changes, discovery records. */
+const MIGRATION_1 = `
   CREATE TABLE finding (
     key TEXT PRIMARY KEY,
     id TEXT NOT NULL,
@@ -159,5 +159,57 @@ export const MIGRATIONS: readonly string[] = [
     rejected TEXT NOT NULL DEFAULT '[]',
     ref TEXT
   );
-  `,
-];
+`;
+
+/**
+ * 2: imported review spreadsheets and commits linked by hand.
+ * review_import: one row per import; the newest import of a document type is the current one.
+ * review_item: the items of an import (number unique per import).
+ * manual_link: a commit the user linked to a finding (kept apart from the tracker's links,
+ * which every sync replaces).
+ */
+export const MIGRATION_2 = `
+  CREATE TABLE review_import (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    file_digest TEXT NOT NULL,
+    sheet TEXT NOT NULL,
+    doc_type TEXT NOT NULL,
+    header_row INTEGER NOT NULL,
+    mapping TEXT NOT NULL,
+    item_count INTEGER NOT NULL,
+    changes TEXT NOT NULL DEFAULT '[]',
+    problems TEXT NOT NULL DEFAULT '[]',
+    ref TEXT
+  );
+  CREATE INDEX review_import_type ON review_import(doc_type, id DESC);
+
+  CREATE TABLE review_item (
+    import_id INTEGER NOT NULL REFERENCES review_import(id) ON DELETE CASCADE,
+    item_no INTEGER NOT NULL,
+    project TEXT NOT NULL DEFAULT '',
+    document_name TEXT NOT NULL DEFAULT '',
+    document_number TEXT NOT NULL DEFAULT '',
+    reviewer TEXT NOT NULL DEFAULT '',
+    section TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT '',
+    response TEXT NOT NULL DEFAULT '',
+    extra TEXT NOT NULL DEFAULT '{}',
+    first_row INTEGER NOT NULL,
+    last_row INTEGER NOT NULL,
+    PRIMARY KEY (import_id, item_no)
+  );
+
+  CREATE TABLE manual_link (
+    finding_key TEXT NOT NULL REFERENCES finding(key) ON DELETE CASCADE,
+    repo_key TEXT NOT NULL,
+    commit_id TEXT NOT NULL,
+    linked_at TEXT NOT NULL,
+    score INTEGER,
+    reasons TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (finding_key, repo_key, commit_id)
+  );
+`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2];

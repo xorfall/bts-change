@@ -24,7 +24,10 @@ import {
   type TitleMatch,
 } from '../../domain/models.ts';
 import { acceptsDocument, type DocumentFilter } from '../../domain/ranges.ts';
-import type { DiscoveryRecord, DocumentChangeRecord, FindingStore } from '../../application/findingStore.ts';
+import type {
+  DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem,
+} from '../../application/findingStore.ts';
+import type { CandidateReason } from '../../domain/commitCandidates.ts';
 import type { DocumentChangeView, DocumentState, FindingDetail, FindingList, FindingListQuery, FindingRow } from '../../application/views.ts';
 import { MIGRATIONS } from './migrations.ts';
 
@@ -231,13 +234,22 @@ export class SqliteFindingStore implements FindingStore {
   }
 
   findingCommits(key: string): Commit[] {
-    return this.read(() => {
-      const rows = this.db.prepare(`
-        SELECT c.*, r.project_key, r.slug, r.name AS repo_name, r.url AS repo_url
-        FROM finding_commit fc JOIN commit_ c ON c.repo_key = fc.repo_key AND c.id = fc.commit_id
-        JOIN repo r ON r.key = c.repo_key WHERE fc.finding_key = ? ORDER BY c.timestamp, c.id`).all(key) as Row[];
-      return rows.map(toCommit);
-    });
+    return this.read(() => this.linkedRows(key).map(toCommit));
+  }
+
+  /** The tracker's links and the user's links of one finding, each commit once. */
+  private linkedRows(key: string): Row[] {
+    return this.db.prepare(`
+      SELECT c.*, r.project_key, r.slug, r.name AS repo_name, r.url AS repo_url,
+        CASE WHEN EXISTS (SELECT 1 FROM finding_commit fc WHERE fc.finding_key = l.finding_key AND fc.repo_key = l.repo_key AND fc.commit_id = l.commit_id)
+          THEN 'tracker' ELSE 'manual' END AS linked_by,
+        m.reasons AS link_reasons
+      FROM (SELECT finding_key, repo_key, commit_id FROM finding_commit WHERE finding_key = ?
+            UNION SELECT finding_key, repo_key, commit_id FROM manual_link WHERE finding_key = ?) l
+      JOIN commit_ c ON c.repo_key = l.repo_key AND c.id = l.commit_id
+      JOIN repo r ON r.key = c.repo_key
+      LEFT JOIN manual_link m ON m.finding_key = l.finding_key AND m.repo_key = l.repo_key AND m.commit_id = l.commit_id
+      ORDER BY c.timestamp, c.id`).all(key, key) as Row[];
   }
 
   private pullRequests(key: string): PullRequest[] {
@@ -309,7 +321,7 @@ export class SqliteFindingStore implements FindingStore {
           : 'f.updated DESC, f.key';
       const sql = `
         SELECT f.*,
-          (SELECT COUNT(*) FROM finding_commit fc WHERE fc.finding_key = f.key) AS commit_count,
+          (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key)) AS commit_count,
           (SELECT COUNT(*) FROM finding_pull_request fp WHERE fp.finding_key = f.key) AS pr_count
         FROM finding f ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order}`;
       let rows = (this.db.prepare(sql).all(...params) as Row[]).map((r) => this.toRow(r));
@@ -331,7 +343,7 @@ export class SqliteFindingStore implements FindingStore {
     return this.read(() => {
       const r = this.db.prepare(`
         SELECT f.*,
-          (SELECT COUNT(*) FROM finding_commit fc WHERE fc.finding_key = f.key) AS commit_count,
+          (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key)) AS commit_count,
           (SELECT COUNT(*) FROM finding_pull_request fp WHERE fp.finding_key = f.key) AS pr_count
         FROM finding f WHERE f.key = ?`).get(key) as Row | undefined;
       if (!r) return null;
@@ -351,7 +363,15 @@ export class SqliteFindingStore implements FindingStore {
         body: str(a.body), changes: parse(a.changes, []), timeSpentSeconds: a.time_spent_s === null ? null : Number(a.time_spent_s),
       }));
       const filter = this.documents();
-      const commits = this.findingCommits(key).map((c) => ({ ...c, documentPaths: c.files.map((f) => f.path).filter((p) => acceptsDocument(filter, p)) }));
+      const commits = this.linkedRows(key).map((row) => {
+        const c = toCommit(row);
+        return {
+          ...c,
+          documentPaths: c.files.map((f) => f.path).filter((p) => acceptsDocument(filter, p)),
+          linkedBy: row.linked_by === 'manual' ? 'manual' as const : 'tracker' as const,
+          linkReasons: parse<CandidateReason[]>(row.link_reasons, []),
+        };
+      });
       const documents = (this.db.prepare(`
         SELECT * FROM document_change d WHERE d.finding_key = ?
           AND d.id = (SELECT MAX(id) FROM document_change x WHERE x.finding_key = d.finding_key AND x.repo_key = d.repo_key AND x.path = d.path)
@@ -392,6 +412,114 @@ export class SqliteFindingStore implements FindingStore {
       if (!d) return null;
       const view = this.toDocumentView(d);
       return { ...view, findingKey: String(d.finding_key) };
+    });
+  }
+
+  // ---------------------------------------------------------------- discovery, review items, links
+
+  skippedHits(): SkippedHit[] {
+    return this.read(() => {
+      const last = this.db.prepare('SELECT rejected FROM discovery ORDER BY id DESC LIMIT 1').get() as Row | undefined;
+      return parse<Partial<SkippedHit>[]>(last?.rejected, []).map((h) => ({
+        key: String(h.key ?? ''), summary: String(h.summary ?? ''), status: String(h.status ?? ''), url: String(h.url ?? ''),
+        reason: String(h.reason ?? 'Did not match the title pattern'),
+      }));
+    });
+  }
+
+  saveReviewImport(record: ReviewImportRecord): number {
+    return this.tx(() => {
+      const result = this.db.prepare(`
+        INSERT INTO review_import(at, file_name, file_digest, sheet, doc_type, header_row, mapping, item_count, changes, problems, ref)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(record.at, record.fileName, record.fileDigest, record.sheet, record.docType, record.headerRow, json(record.mapping),
+          record.items.length, json(record.changes), json(record.problems), record.ref);
+      const id = Number(result.lastInsertRowid);
+      const insert = this.db.prepare(`
+        INSERT INTO review_item(import_id, item_no, project, document_name, document_number, reviewer, section, comment, response, extra, first_row, last_row)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+      for (const i of record.items) {
+        insert.run(id, i.itemNo, i.project, i.documentName, i.documentNumber, i.reviewer, i.section, i.comment, i.response, json(i.extra), i.firstRow, i.lastRow);
+      }
+      return id;
+    });
+  }
+
+  currentReviewItems(docType?: string): StoredReviewItem[] {
+    return this.read(() => {
+      const rows = this.db.prepare(`
+        SELECT i.*, ri.doc_type FROM review_item i JOIN review_import ri ON ri.id = i.import_id
+        WHERE ri.id = (SELECT MAX(id) FROM review_import x WHERE x.doc_type = ri.doc_type)
+          ${docType ? 'AND ri.doc_type = ?' : ''}
+        ORDER BY ri.doc_type, i.item_no`).all(...(docType ? [docType] : [])) as Row[];
+      return rows.map((r) => ({
+        importId: Number(r.import_id), docType: String(r.doc_type), itemNo: Number(r.item_no), project: String(r.project),
+        documentName: String(r.document_name), documentNumber: String(r.document_number), reviewer: String(r.reviewer),
+        section: String(r.section), comment: String(r.comment), response: String(r.response), extra: parse(r.extra, {}),
+        firstRow: Number(r.first_row), lastRow: Number(r.last_row),
+      }));
+    });
+  }
+
+  reviewImports(): ReviewImportSummary[] {
+    return this.read(() => (this.db.prepare(`
+      SELECT ri.*, ri.id = (SELECT MAX(id) FROM review_import x WHERE x.doc_type = ri.doc_type) AS is_current
+      FROM review_import ri ORDER BY ri.id DESC`).all() as Row[]).map((r) => ({
+      id: Number(r.id), at: String(r.at), fileName: String(r.file_name), fileDigest: String(r.file_digest), sheet: String(r.sheet), docType: String(r.doc_type),
+      itemCount: Number(r.item_count), changes: parse(r.changes, []), problems: parse(r.problems, []), current: Number(r.is_current) === 1, ref: str(r.ref),
+    })));
+  }
+
+  findingFacts(): FindingFacts[] {
+    return this.read(() => (this.db.prepare(`
+      SELECT f.*, (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key
+        UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key)) AS commit_count
+      FROM finding f ORDER BY f.key`).all() as Row[]).map((r) => ({
+      key: String(r.key), summary: String(r.summary), docType: str(r.doc_type), items: parse(r.items, []), status: String(r.status),
+      url: String(r.url), syncedAt: str(r.synced_at), created: str(r.created), updated: str(r.updated) || null,
+      people: [str(r.assignee), str(r.reporter)].filter((p): p is string => Boolean(p)),
+      commitCount: Number(r.commit_count), documentState: this.documentState(String(r.key)).state,
+    })));
+  }
+
+  linkCommit(key: string, commit: Commit, linkedAt: string, score: number | null, reasons: readonly CandidateReason[]): void {
+    this.tx(() => {
+      this.upsertCommit(commit);
+      this.db.prepare(`INSERT INTO manual_link(finding_key, repo_key, commit_id, linked_at, score, reasons) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(finding_key, repo_key, commit_id) DO UPDATE SET linked_at=excluded.linked_at, score=excluded.score, reasons=excluded.reasons`)
+        .run(key, repoKey(commit.repo), commit.id, linkedAt, score, json(reasons));
+    });
+  }
+
+  unlinkCommit(key: string, repo: string, commitId: string): void {
+    this.tx(() => this.db.prepare('DELETE FROM manual_link WHERE finding_key=? AND repo_key=? AND commit_id=?').run(key, repo, commitId));
+  }
+
+  manualLinks(key: string): ManualLink[] {
+    return this.read(() => (this.db.prepare('SELECT * FROM manual_link WHERE finding_key=? ORDER BY linked_at').all(key) as Row[]).map((r) => ({
+      repoKey: String(r.repo_key), commitId: String(r.commit_id), linkedAt: String(r.linked_at), score: r.score === null ? null : Number(r.score), reasons: parse(r.reasons, []),
+    })));
+  }
+
+  linkedCommitOwners(): Map<string, string[]> {
+    return this.read(() => {
+      const owners = new Map<string, string[]>();
+      const rows = this.db.prepare('SELECT commit_id, finding_key FROM finding_commit UNION SELECT commit_id, finding_key FROM manual_link').all() as Row[];
+      for (const r of rows) owners.set(String(r.commit_id), [...(owners.get(String(r.commit_id)) ?? []), String(r.finding_key)]);
+      return owners;
+    });
+  }
+
+  knownRepos(): RepoRef[] {
+    return this.read(() => (this.db.prepare('SELECT project_key, slug, name AS repo_name, url AS repo_url FROM repo ORDER BY key').all() as Row[]).map(repoOf));
+  }
+
+  documentPathsByType(): Map<string, string[]> {
+    return this.read(() => {
+      const map = new Map<string, string[]>();
+      const rows = this.db.prepare('SELECT DISTINCT f.doc_type, d.path FROM document_change d JOIN finding f ON f.key = d.finding_key WHERE f.doc_type IS NOT NULL').all() as Row[];
+      for (const r of rows) map.set(String(r.doc_type), [...(map.get(String(r.doc_type)) ?? []), String(r.path)]);
+      return map;
     });
   }
 }

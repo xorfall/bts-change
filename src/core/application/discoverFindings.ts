@@ -6,11 +6,11 @@
  * counted and named in the log (debug) and in the discovery record, never silently dropped.
  */
 
-import { matchTitle, defaultJql, type TitlePattern } from '../domain/titlePattern.ts';
+import { defaultJql, explainTitle, REJECTION_WORDS, type TitlePattern } from '../domain/titlePattern.ts';
 import type { IssueSummary, TitleMatch } from '../domain/models.ts';
 import { AppError } from '../errors.ts';
 import { currentRef, getLogger } from '../observability/log.ts';
-import type { FindingStore } from './findingStore.ts';
+import type { FindingStore, SkippedHit } from './findingStore.ts';
 import type { Clock, IssueTracker } from './ports.ts';
 import type { Settings } from './settings.ts';
 
@@ -20,7 +20,7 @@ export interface DiscoveryResult {
   readonly jql: string;
   readonly scanned: number;
   readonly matched: number;
-  readonly rejected: readonly { readonly key: string; readonly summary: string }[];
+  readonly rejected: readonly SkippedHit[];
   readonly ref: string | null;
 }
 
@@ -43,15 +43,19 @@ export const discoverFindings = async (deps: DiscoverDeps, settings: Settings): 
   const jql = settings.tracker.jql.trim() || defaultJql(pattern);
   return log.span('discover', { jql }, async (sp) => {
     const matched: { summary: IssueSummary; title: TitleMatch }[] = [];
-    const rejected: { key: string; summary: string }[] = [];
+    const rejected: SkippedHit[] = [];
     let scanned = 0;
     for await (const hit of deps.tracker.search(jql)) {
       scanned++;
-      const title = matchTitle(pattern, hit.summary);
-      if (title) matched.push({ summary: hit, title });
-      else rejected.push({ key: hit.key, summary: hit.summary });
+      const result = explainTitle(pattern, hit.summary);
+      if ('match' in result) matched.push({ summary: hit, title: result.match });
+      else {
+        const words = REJECTION_WORDS[result.rejection.reason];
+        const reason = result.rejection.reason === 'doc_type' ? `${words}: "${result.rejection.found}"` : words;
+        rejected.push({ key: hit.key, summary: hit.summary, status: hit.status, url: hit.url, reason });
+      }
     }
-    for (const r of rejected) log.debug('discover.rejected', 'Summary does not match the title pattern', { key: r.key, summary: r.summary });
+    for (const r of rejected) log.info('discover.rejected', r.reason, { key: r.key, summary: r.summary });
     for (const m of matched) if (m.title.note) log.warn('discover.partial', m.title.note, { finding: m.summary.key, summary: m.summary.summary });
     const at = deps.clock.nowIso();
     deps.store.upsertSummaries(matched, at);
