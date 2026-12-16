@@ -1,0 +1,174 @@
+/* App additions (bts-change): --diff-* mark inserted/deleted text in compared documents
+   (always paired with underline / strikethrough, never colour alone); --diag-ink is the
+   maximum-contrast ink for the Diagnostics table so phone photos stay legible. */
+/* ==========================================================================
+   Tactile Warm Paper — Offline Semantic Token Contract (Light + Dark)
+   Maps 1:1 to handbook/tokens/semantic-contract.md
+   Zero external CDN fonts. Zero neon accents. Polarity-honest risk heat ramp.
+   Usage:
+     - Default theme is Light (:root).
+     - Dark theme activates via [data-theme="dark"] on <html> or <body>.
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* 1. Surfaces (bg -> surface -> surface-raised) */
+  --bg: #f6f4ef;
+  --bar-bg: #f1eee7;
+  --pane-left: #faf8f4;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-subtle: #eeebe3;
+  --surface-subtle-2: #e5e1d7;
+
+  /* 2. Ink Tiers (>= 4.5:1 on surface / bg) */
+  --ink: #1b1a17;
+  --ink-muted: #57544c;
+  --ink-faint: #767269;
+
+  /* 3. Structure & Focus */
+  --hairline: rgba(24, 23, 20, 0.10);
+  --hairline-strong: rgba(24, 23, 20, 0.21);
+  --focus-ring: #2a5bd7;
+  --shadow-raised: 0 2px 6px rgba(24, 23, 20, 0.06), 0 14px 32px rgba(24, 23, 20, 0.10);
+
+  /* 4. Primary CTA (Neutral warm charcoal — NEVER shares heat/danger hue, SRF-10) */
+  --cta-bg: #1f1e1b;
+  --cta-bg-hover: #2f2d28;
+  --cta-ink: #faf8f4;
+  --cta-border: #1f1e1b;
+
+  /* 5. Status Roles (always pair with distinct SVG shape, SRF-08) */
+  --status-info: #2a5bd7;
+  --status-ok: #266b4e;
+  --status-warn: #945208;
+  --status-warn-bg: rgba(180, 95, 20, 0.11);
+  --status-warn-border: rgba(180, 95, 20, 0.28);
+  --status-danger: #a23220;
+  --status-danger-solid: #a23220;
+  --status-danger-bg: rgba(162, 50, 32, 0.10);
+  --status-danger-border: rgba(162, 50, 32, 0.28);
+  --status-unknown: #6b675f;
+
+  /* 6. Analytical Data & Polarity-Honest Problem Heat Ramp (SRF-10)
+        Quiet stone -> warm sand -> muted amber -> muted terracotta (NEVER green) */
+  --heat-0: #f3f1eb;
+  --heat-0-ink: #767269;
+  --heat-1: #ebe4d5;
+  --heat-1-ink: #514a3d;
+  --heat-2: #e7cfa8;
+  --heat-2-ink: #4f340f;
+  --heat-3: #dfa97a;
+  --heat-3-ink: #452009;
+  --heat-4: #cf7d5c;
+  --heat-4-ink: #260d05;
+  --heat-4-border: rgba(154, 52, 24, 0.30);
+
+  --data-risk-bar: #c4573b;
+  --data-series-1: #2f5fb8;
+  --data-series-2: #247a66;
+  --data-series-3: #b36b16;
+  --data-series-4: #7b4ca0;
+  --data-up: #216e4e;
+  --data-down: #a63422;
+  --diff-ins-bg: rgba(38, 107, 78, 0.12);
+  --diff-ins-ink: #1d5a40;
+  --diff-del-bg: rgba(162, 50, 32, 0.10);
+  --diff-del-ink: #8f2b1b;
+  --diag-ink: #000000;
+
+  /* 7. Dual-Voice Offline Typography (TXT-05) */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
+
+  /* 8. Scale & Radii (4px rhythm) */
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 11px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+
+  /* 9. Motion (MOT-01: 0ms hover/selection) */
+  --dur-instant: 0ms;
+  --dur-fast: 140ms;
+  --dur-spatial: 220ms;
+
+  /* 10. Monotonic Z-Index Ladder (OVR-05) */
+  --z-base: 1;
+  --z-notice: 5;
+  --z-sticky: 10;
+  --z-strip: 20;
+  --z-sheet-scrim: 30;
+  --z-sheet: 31;
+  --z-modal-scrim: 40;
+  --z-modal: 41;
+  --z-menu-scrim: 44;
+  --z-menu: 45;
+  --z-toast: 50;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #141311;
+  --bar-bg: #181714;
+  --pane-left: #171613;
+  --surface: #1c1a17;
+  --surface-raised: #22201c;
+  --surface-subtle: #25231e;
+  --surface-subtle-2: #2e2b25;
+
+  --ink: #ece9e2;
+  --ink-muted: #a6a197;
+  --ink-faint: #847f76;
+
+  --hairline: rgba(255, 250, 240, 0.09);
+  --hairline-strong: rgba(255, 250, 240, 0.19);
+  --focus-ring: #6ea1ff;
+  --shadow-raised: 0 2px 8px rgba(0, 0, 0, 0.45), 0 18px 40px rgba(0, 0, 0, 0.55);
+
+  --cta-bg: #ece9e2;
+  --cta-bg-hover: #dcd8ce;
+  --cta-ink: #161513;
+  --cta-border: #ece9e2;
+
+  --status-info: #78a9ff;
+  --status-ok: #5bb98b;
+  --status-warn: #e5ab4b;
+  --status-warn-bg: rgba(229, 171, 75, 0.14);
+  --status-warn-border: rgba(229, 171, 75, 0.30);
+  --status-danger: #ee7d68;
+  --status-danger-solid: #b83825;
+  --status-danger-bg: rgba(238, 125, 104, 0.14);
+  --status-danger-border: rgba(238, 125, 104, 0.32);
+  --status-unknown: #969187;
+
+  --heat-0: #1f1d19;
+  --heat-0-ink: #757067;
+  --heat-1: #2a251d;
+  --heat-1-ink: #b5a68e;
+  --heat-2: #423320;
+  --heat-2-ink: #e8caa0;
+  --heat-3: #633d24;
+  --heat-3-ink: #f8d4b7;
+  --heat-4: #874631;
+  --heat-4-ink: #fff0ea;
+  --heat-4-border: rgba(235, 145, 115, 0.36);
+
+  --data-risk-bar: #cf6e53;
+  --data-series-1: #77a6ff;
+  --data-series-2: #52b89a;
+  --data-series-3: #e3a84a;
+  --data-series-4: #b993e6;
+  --data-up: #5bb98b;
+  --data-down: #ee7d68;
+  --diff-ins-bg: rgba(91, 185, 139, 0.16);
+  --diff-ins-ink: #8fdcb5;
+  --diff-del-bg: rgba(238, 125, 104, 0.16);
+  --diff-del-ink: #f4a593;
+  --diag-ink: #ffffff;
+}

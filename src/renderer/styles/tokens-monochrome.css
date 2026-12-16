@@ -1,0 +1,164 @@
+/* App additions (bts-change): --diff-* mark inserted/deleted text in compared documents
+   (always paired with underline / strikethrough, never colour alone); --diag-ink is the
+   maximum-contrast ink for the Diagnostics table so phone photos stay legible. */
+/* ==========================================================================
+   Crisp Monochrome Instrument — Offline Semantic Token Contract (Light + Dark)
+   Drop-in token swap for components.css when higher scan density & cool-neutral
+   operator precision is preferred over Tactile Warm Paper.
+   ========================================================================== */
+
+:root,
+[data-flavor="crisp-monochrome"] {
+  color-scheme: light;
+
+  --bg: #f4f5f7;
+  --bar-bg: #ffffff;
+  --pane-left: #f7f8fa;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-subtle: #eceef2;
+  --surface-subtle-2: #e1e4eb;
+
+  --ink: #111318;
+  --ink-muted: #525866;
+  --ink-faint: #6f7685;
+
+  --hairline: rgba(17, 24, 39, 0.10);
+  --hairline-strong: rgba(17, 24, 39, 0.22);
+  --focus-ring: #2563eb;
+  --shadow-raised: 0 2px 6px rgba(17, 24, 39, 0.06), 0 14px 30px rgba(17, 24, 39, 0.10);
+
+  --cta-bg: #111318;
+  --cta-bg-hover: #242934;
+  --cta-ink: #ffffff;
+  --cta-border: #111318;
+
+  --status-info: #2563eb;
+  --status-ok: #1f7a55;
+  --status-warn: #9a5204;
+  --status-warn-bg: rgba(180, 83, 9, 0.10);
+  --status-warn-border: rgba(180, 83, 9, 0.28);
+  --status-danger: #b42318;
+  --status-danger-solid: #b42318;
+  --status-danger-bg: rgba(180, 35, 24, 0.10);
+  --status-danger-border: rgba(180, 35, 24, 0.28);
+  --status-unknown: #687080;
+
+  /* Monochrome tonal heat ramp + amber outline strictly on extreme outliers */
+  --heat-0: #f4f5f7;
+  --heat-0-ink: #7c8392;
+  --heat-1: #e4e7ed;
+  --heat-1-ink: #474e5c;
+  --heat-2: #cdd3de;
+  --heat-2-ink: #242a35;
+  --heat-3: #adb6c7;
+  --heat-3-ink: #11151d;
+  --heat-4: #f2dcc4;
+  --heat-4-ink: #5a270c;
+  --heat-4-border: rgba(180, 83, 9, 0.38);
+
+  --data-risk-bar: #374151;
+  --data-series-1: #2563eb;
+  --data-series-2: #0f766e;
+  --data-series-3: #b45309;
+  --data-series-4: #7c3aed;
+  --data-up: #1f7a55;
+  --data-down: #b42318;
+  --diff-ins-bg: rgba(22, 101, 52, 0.11);
+  --diff-ins-ink: #14532d;
+  --diff-del-bg: rgba(185, 28, 28, 0.09);
+  --diff-del-ink: #991b1b;
+  --diag-ink: #000000;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+
+  --dur-instant: 0ms;
+  --dur-fast: 120ms;
+  --dur-spatial: 200ms;
+
+  --z-base: 1;
+  --z-notice: 5;
+  --z-sticky: 10;
+  --z-strip: 20;
+  --z-sheet-scrim: 30;
+  --z-sheet: 31;
+  --z-modal-scrim: 40;
+  --z-modal: 41;
+  --z-menu-scrim: 44;
+  --z-menu: 45;
+  --z-toast: 50;
+}
+
+[data-theme="dark"],
+[data-theme="dark"][data-flavor="crisp-monochrome"],
+[data-theme="dark"] [data-flavor="crisp-monochrome"] {
+  color-scheme: dark;
+
+  --bg: #0d0f12;
+  --bar-bg: #111419;
+  --pane-left: #11141a;
+  --surface: #14171d;
+  --surface-raised: #1a1e26;
+  --surface-subtle: #1e232c;
+  --surface-subtle-2: #272e3a;
+
+  --ink: #edf0f5;
+  --ink-muted: #98a1b2;
+  --ink-faint: #757e8f;
+
+  --hairline: rgba(255, 255, 255, 0.09);
+  --hairline-strong: rgba(255, 255, 255, 0.20);
+  --focus-ring: #60a5fa;
+  --shadow-raised: 0 2px 8px rgba(0, 0, 0, 0.5), 0 18px 40px rgba(0, 0, 0, 0.6);
+
+  --cta-bg: #edf0f5;
+  --cta-bg-hover: #d8dee8;
+  --cta-ink: #0d0f12;
+  --cta-border: #edf0f5;
+
+  --status-info: #60a5fa;
+  --status-ok: #4ade80;
+  --status-warn: #e5a93c;
+  --status-warn-bg: rgba(229, 169, 60, 0.14);
+  --status-warn-border: rgba(229, 169, 60, 0.30);
+  --status-danger: #f87171;
+  --status-danger-solid: #b92b27;
+  --status-danger-bg: rgba(248, 113, 113, 0.14);
+  --status-danger-border: rgba(248, 113, 113, 0.32);
+  --status-unknown: #8a93a3;
+
+  --heat-0: #161a21;
+  --heat-0-ink: #6a7384;
+  --heat-1: #202630;
+  --heat-1-ink: #9ca6b8;
+  --heat-2: #2c3442;
+  --heat-2-ink: #ced6e4;
+  --heat-3: #3b4659;
+  --heat-3-ink: #eef2f8;
+  --heat-4: #4d3522;
+  --heat-4-ink: #ffd8b5;
+  --heat-4-border: rgba(235, 165, 95, 0.38);
+
+  --data-risk-bar: #9aa5b8;
+  --data-series-1: #60a5fa;
+  --data-series-2: #34d399;
+  --data-series-3: #f59e0b;
+  --data-series-4: #a78bfa;
+  --data-up: #4ade80;
+  --data-down: #f87171;
+  --diff-ins-bg: rgba(74, 222, 128, 0.15);
+  --diff-ins-ink: #9ee6b8;
+  --diff-del-bg: rgba(248, 113, 113, 0.15);
+  --diff-del-ink: #fca5a5;
+  --diag-ink: #ffffff;
+}
