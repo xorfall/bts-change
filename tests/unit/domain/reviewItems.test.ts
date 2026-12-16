@@ -51,6 +51,19 @@ describe('review spreadsheet rows', () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({ itemNo: 1, comment: 'First line.\nSecond line.', response: 'Will be deleted.', firstRow: 2, lastRow: 3 });
     expect(items[0]?.extra).toEqual({ '12.10.2026 Toplantı Notları': 'Agreed' });
+    expect(items[0]?.parts.map((p) => [p.row, p.comment, p.response, p.extra])).toEqual([
+      [2, 'First line.', 'Will be deleted.', {}],
+      [3, 'Second line.', '', { '12.10.2026 Toplantı Notları': 'Agreed' }],
+    ]);
+  });
+
+  it('should make one part of a text in a vertically merged cell', () => {
+    // Arrange: the comment is typed once in a cell merged over three rows; the others are empty.
+    const rows = [HEADER, ['4', '', '', '', '', '6.4', 'Long comment.', 'Long response.'], ['', '', '', '', '', '', '', ''], ['', '', '', '', '', '', '', '']];
+    // Act
+    const { items } = parseReviewRows(rows, 0, mapHeaders(HEADER));
+    // Assert
+    expect(items[0]?.parts).toHaveLength(1);
   });
 
   it('should report a row whose No is not a number and skip it', () => {
@@ -65,7 +78,7 @@ describe('review spreadsheet rows', () => {
 
   it('should guess the document type from the name, else from a finding component', () => {
     // Arrange
-    const item = { itemNo: 1, project: '', documentName: 'x', documentNumber: '603309-00000-00-7U7', reviewer: '', section: '', comment: '', response: '', extra: {}, firstRow: 1, lastRow: 1 };
+    const item = { itemNo: 1, project: '', documentName: 'x', documentNumber: '603309-00000-00-7U7', reviewer: '', section: '', comment: '', response: '', extra: {}, firstRow: 1, lastRow: 1, parts: [] };
     // Act / Assert
     expect(guessDocumentType([{ ...item, documentName: 'ABC' }], ['ABC', 'DEF'], [])).toBe('ABC');
     expect(guessDocumentType([item], ['ABC', 'DEF'], ['603309-00000-00-7U7-DEF'])).toBe('DEF');

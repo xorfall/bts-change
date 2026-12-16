@@ -71,6 +71,8 @@ describe('review spreadsheet import', () => {
     // Assert
     expect(list.rows.map((r) => [r.itemNo, r.state, r.findings.map((f) => f.key)])).toEqual([[12, 'covered', ['DEMO-1']], [13, 'covered', ['DEMO-1']], [14, 'uncovered', []]]);
     expect(list.rows[0]?.extra).toEqual({ '12.10.2026 Toplantı Notları': 'Kabul edildi' });
+    expect(list.rows[0]?.parts.map((p) => p.row)).toEqual([3, 4]);
+    expect(list.rows[1]?.parts).toHaveLength(1);
   });
 
   it('should show what changed against the current import when a newer file comes', async () => {

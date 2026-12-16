@@ -138,7 +138,7 @@ export const ImportDialog = ({ onClose, onImported, onShowRef }: { onClose: () =
                     ) : <Mark kind="ok" label="No change against the current import" />}
                   <div className="sample">
                     {p.sample.map((item) => (
-                      <div key={item.itemNo} className="change-line"><span className="mono">{item.itemNo}</span><span className="ui-muted">{item.section}</span><span className="strip-line">{item.comment.split('\n')[0]}</span></div>
+                      <div key={item.itemNo} className="change-line"><span className="mono">{item.itemNo}</span><span className="ui-muted">{item.section}</span><span className="strip-line">{(item.parts[0]?.comment ?? item.comment).split('\n')[0]}</span>{item.parts.length > 1 ? <span className="chip parts-chip">{item.parts.length} comments</span> : null}</div>
                     ))}
                   </div>
                 </>

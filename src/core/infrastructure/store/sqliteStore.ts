@@ -28,6 +28,7 @@ import type {
   DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem,
 } from '../../application/findingStore.ts';
 import type { CandidateReason } from '../../domain/commitCandidates.ts';
+import type { ReviewPart } from '../../domain/reviewItems.ts';
 import type { DocumentChangeView, DocumentState, FindingDetail, FindingList, FindingListQuery, FindingRow } from '../../application/views.ts';
 import { MIGRATIONS } from './migrations.ts';
 
@@ -436,10 +437,10 @@ export class SqliteFindingStore implements FindingStore {
           record.items.length, json(record.changes), json(record.problems), record.ref);
       const id = Number(result.lastInsertRowid);
       const insert = this.db.prepare(`
-        INSERT INTO review_item(import_id, item_no, project, document_name, document_number, reviewer, section, comment, response, extra, first_row, last_row)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+        INSERT INTO review_item(import_id, item_no, project, document_name, document_number, reviewer, section, comment, response, extra, first_row, last_row, parts)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
       for (const i of record.items) {
-        insert.run(id, i.itemNo, i.project, i.documentName, i.documentNumber, i.reviewer, i.section, i.comment, i.response, json(i.extra), i.firstRow, i.lastRow);
+        insert.run(id, i.itemNo, i.project, i.documentName, i.documentNumber, i.reviewer, i.section, i.comment, i.response, json(i.extra), i.firstRow, i.lastRow, json(i.parts));
       }
       return id;
     });
@@ -452,12 +453,17 @@ export class SqliteFindingStore implements FindingStore {
         WHERE ri.id = (SELECT MAX(id) FROM review_import x WHERE x.doc_type = ri.doc_type)
           ${docType ? 'AND ri.doc_type = ?' : ''}
         ORDER BY ri.doc_type, i.item_no`).all(...(docType ? [docType] : [])) as Row[];
-      return rows.map((r) => ({
-        importId: Number(r.import_id), docType: String(r.doc_type), itemNo: Number(r.item_no), project: String(r.project),
-        documentName: String(r.document_name), documentNumber: String(r.document_number), reviewer: String(r.reviewer),
-        section: String(r.section), comment: String(r.comment), response: String(r.response), extra: parse(r.extra, {}),
-        firstRow: Number(r.first_row), lastRow: Number(r.last_row),
-      }));
+      return rows.map((r) => {
+        const item = {
+          importId: Number(r.import_id), docType: String(r.doc_type), itemNo: Number(r.item_no), project: String(r.project),
+          documentName: String(r.document_name), documentNumber: String(r.document_number), reviewer: String(r.reviewer),
+          section: String(r.section), comment: String(r.comment), response: String(r.response), extra: parse<Record<string, string>>(r.extra, {}),
+          firstRow: Number(r.first_row), lastRow: Number(r.last_row),
+        };
+        const parts = parse<ReviewPart[]>(r.parts, []);
+        // Imports made before parts were kept read as one part.
+        return { ...item, parts: parts.length ? parts : [{ row: item.firstRow, section: item.section, reviewer: item.reviewer, comment: item.comment, response: item.response, extra: item.extra }] };
+      });
     });
   }
 

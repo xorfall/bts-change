@@ -94,6 +94,21 @@ export const guessHeader = (rows: readonly (readonly string[])[]): HeaderGuess |
   return null;
 };
 
+/**
+ * One spreadsheet row of an item that holds text. Reviewers enter several findings under one
+ * item number as several rows next to one (merged) No cell; each such row is a part. A long
+ * text in a vertically merged cell is one part (only its first row holds the text).
+ */
+export interface ReviewPart {
+  /** 1-based spreadsheet row. */
+  readonly row: number;
+  readonly section: string;
+  readonly reviewer: string;
+  readonly comment: string;
+  readonly response: string;
+  readonly extra: Readonly<Record<string, string>>;
+}
+
 export interface ParsedReviewItem {
   readonly itemNo: number;
   readonly project: string;
@@ -108,6 +123,8 @@ export interface ParsedReviewItem {
   /** 1-based spreadsheet rows the item spans. */
   readonly firstRow: number;
   readonly lastRow: number;
+  /** The rows of the item that hold text, in order; the fields above join them. */
+  readonly parts: readonly ReviewPart[];
 }
 
 export interface ParseProblem {
@@ -142,7 +159,7 @@ export const parseReviewRows = (rows: readonly (readonly string[])[], headerRow:
       if (seen.has(itemNo)) problems.push({ row: r + 1, message: `No ${itemNo} appears again (first at row ${seen.get(itemNo)}); the later row is kept` });
       seen.set(itemNo, r + 1);
       current = {
-        itemNo, project: '', documentName: '', documentNumber: '', reviewer: '', section: '', comment: '', response: '', extra: {}, firstRow: r + 1, lastRow: r + 1,
+        itemNo, project: '', documentName: '', documentNumber: '', reviewer: '', section: '', comment: '', response: '', extra: {}, firstRow: r + 1, lastRow: r + 1, parts: [],
       };
       items.push(current);
     } else if (!current) {
@@ -158,6 +175,15 @@ export const parseReviewRows = (rows: readonly (readonly string[])[], headerRow:
     }
     target.extra = extra;
     target.lastRow = r + 1;
+    const part: ReviewPart = {
+      row: r + 1,
+      section: cell(row, mapping.fields.section),
+      reviewer: cell(row, mapping.fields.reviewer),
+      comment: cell(row, mapping.fields.comment),
+      response: cell(row, mapping.fields.response),
+      extra: Object.fromEntries(mapping.extra.map((c) => [c.header, cell(row, c.index)]).filter(([, text]) => text)),
+    };
+    if (part.comment || part.response || Object.keys(part.extra).length) target.parts = [...target.parts, part];
   }
   // A number seen twice: keep the later item only.
   const last = new Map(items.map((item, i) => [item.itemNo, i]));

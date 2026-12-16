@@ -212,4 +212,7 @@ export const MIGRATION_2 = `
   );
 `;
 
-export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2];
+/** 3: the text-bearing rows of a review item (several findings under one number), as JSON. */
+export const MIGRATION_3 = `ALTER TABLE review_item ADD COLUMN parts TEXT NOT NULL DEFAULT '[]';`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3];

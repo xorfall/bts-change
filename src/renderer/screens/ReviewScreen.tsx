@@ -132,7 +132,7 @@ export const ReviewScreen = ({ nav, revision, onChanged, onOpenFinding, onShowRe
                 <button key={itemId(r)} type="button" className={`strip-row${itemId(r) === selected ? ' is-selected' : ''}`} onClick={() => select(itemId(r))} aria-current={itemId(r) === selected}>
                   <span className="strip-line"><span className="mono">{r.docType} {r.itemNo}</span> <span className="ui-muted">{r.section}</span></span>
                   <Mark kind={COVER[r.state].mark} title={COVER[r.state].label} />
-                  <span className="strip-line strip-sub">{r.findings.map((f) => f.key).join(', ') || 'No finding'}</span>
+                  <span className="strip-line strip-sub">{r.findings.map((f) => f.key).join(', ') || 'No finding'}{r.parts.length > 1 ? ` · ${r.parts.length} comments` : ''}</span>
                   <span />
                 </button>
               ))}
@@ -187,7 +187,7 @@ const ItemRow = ({ row, onSelect }: { row: ReviewRow; onSelect: () => void }) =>
     <td className="num">{row.itemNo}</td>
     <td>{row.section}</td>
     <td>{row.reviewer}</td>
-    <td>{firstLine(row.comment)}</td>
+    <td>{row.parts.length > 1 ? <span className="chip parts-chip">{row.parts.length} comments</span> : null}{firstLine(row.parts[0]?.comment || row.comment)}</td>
     <td>{findingCell(row)}</td>
     <td>{row.findings.map((f) => f.status).join(', ')}</td>
     <td>{documentCellOf(row)}</td>
@@ -228,19 +228,39 @@ const ItemDetail = ({ row, onBack, onOpenFinding, onShowRef, imports }: {
           ) : <Mark kind="warn" label={`No finding in the tracker lists ${row.docType} item ${row.itemNo}`} />}
         </div>
         <div className="section">
-          <div className="section-head"><h2>Comment</h2></div>
-          <p className="prose ui-selectable">{row.comment || '—'}</p>
-        </div>
-        <div className="section">
-          <div className="section-head"><h2>Response</h2></div>
-          {row.response ? <p className="prose ui-selectable">{row.response}</p> : <span className="ui-faint">No response written</span>}
-        </div>
-        {Object.entries(row.extra).map(([header, value]) => (
-          <div key={header} className="section">
-            <div className="section-head"><h2>{header}</h2></div>
-            <p className="prose ui-selectable">{value}</p>
+          <div className="section-head">
+            <h2>{row.parts.length > 1 ? `${row.parts.length} comments under this number` : 'Comment'}</h2>
+            {row.parts.length > 1 ? <span className="section-meta">one per spreadsheet row</span> : null}
           </div>
-        ))}
+          <div className="parts">
+            {row.parts.map((part, i) => (
+              <div key={part.row} className="part">
+                <div className="part-head">
+                  {row.parts.length > 1 ? <span className="mono part-no">{row.itemNo}.{i + 1}</span> : null}
+                  <span className="ui-muted">Row {part.row}</span>
+                  {part.section && part.section !== row.section ? <span className="ui-muted">{part.section}</span> : null}
+                  {part.reviewer && part.reviewer !== row.reviewer ? <span className="ui-muted">{part.reviewer}</span> : null}
+                </div>
+                <div className="part-columns">
+                  <div>
+                    <div className="ui-kicker">Comment</div>
+                    {part.comment ? <p className="prose ui-selectable">{part.comment}</p> : <span className="ui-faint">Empty</span>}
+                  </div>
+                  <div>
+                    <div className="ui-kicker">Response</div>
+                    {part.response ? <p className="prose ui-selectable">{part.response}</p> : <span className="ui-faint">No response written</span>}
+                  </div>
+                </div>
+                {Object.entries(part.extra).map(([header, value]) => (
+                  <div key={header}>
+                    <div className="ui-kicker">{header}</div>
+                    <p className="prose ui-selectable">{value}</p>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
         <div className="section">
           <div className="section-head"><h2>From the spreadsheet</h2></div>
           <Facts rows={[
