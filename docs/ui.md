@@ -9,7 +9,7 @@
 | Finding › Documents | `screens/detail/DocumentsTab.tsx` | Reading with sticky groups | What exactly changed in each document, and was other work mixed in? |
 | Finding › Development | `screens/detail/DevelopmentTab.tsx` | Tables | Which commits and pull requests are linked |
 | Finding › Activity | `screens/detail/ActivityTab.tsx` | Stream | What happened on the item, in order |
-| Review items | `screens/ReviewScreen.tsx`, `ImportDialog.tsx` | Table explorer, then master strip + detail | Which review items have a finding, which have none or several, which findings cite items the sheet lacks? |
+| Review items (start) | `screens/ReviewScreen.tsx`, `AiFocus.tsx`, `ImportDialog.tsx` | AI list + reading column | For one review item: what was asked, and what changed in its section (matched by caption, section number or heading title, or said not found)? |
 | Finding › Find commits | `screens/detail/FindCommits.tsx` | Dialog | Which commits may belong to a finding the tracker links none to? |
 | Diagnostics | `screens/DiagnosticsScreen.tsx` | Table explorer, photographable | What went wrong, where, when |
 | Settings | `screens/SettingsScreen.tsx` | Single-column form | How it connects and what it looks for |

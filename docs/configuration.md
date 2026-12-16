@@ -39,3 +39,13 @@ the first parent of the earliest such commit, the **end version** is the file at
 such commit. A document the work added is compared against an empty document; one it deleted
 against an empty end. If other commits (not linked to the item) changed the same file in
 between, the comparison includes their changes and the screen says so with their ids.
+
+## How a review item meets its change
+
+The review spreadsheet holds every item of the project; each row's document type is the
+configured type written as a word of its document name (else read from its document number).
+An item is cited by the findings whose title lists its number for that type. Its change is the
+part of their compared documents that matches the item's section, tried in this order: the
+table or figure caption it names ("Tablo 8.3"), the section number ("5.1.2", heading numbers
+are recomputed as Word shows them), the heading title. The screen always says which rule
+matched, or that nothing did and which changes are nearest.
