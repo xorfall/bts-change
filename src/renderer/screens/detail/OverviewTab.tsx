@@ -6,12 +6,12 @@
 
 import type { FindingDetail } from '../../../shared/api.ts';
 import { Mark } from '../../components/Mark.tsx';
-import { Disclosure, Empty, Facts } from '../../components/ui.tsx';
+import { Button, Disclosure, Empty, Facts } from '../../components/ui.tsx';
 import { dateTime, middle, plural } from '../../lib/format.ts';
 
 const valueText = (value: unknown): string => (Array.isArray(value) ? value.join(', ') : value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''));
 
-export const OverviewTab = ({ detail, onOpenDocuments }: { detail: FindingDetail; onOpenDocuments: () => void }) => {
+export const OverviewTab = ({ detail, onOpenDocuments, onFindCommits }: { detail: FindingDetail; onOpenDocuments: () => void; onFindCommits: () => void }) => {
   const { finding, row } = detail;
   const items = row.items;
   // The description table rows whose first cell is one of the finding's items.
@@ -40,7 +40,10 @@ export const OverviewTab = ({ detail, onOpenDocuments }: { detail: FindingDetail
         ) : detail.commits.length ? (
           <Mark kind="none" label="Not compared yet: press Sync and compare" />
         ) : (
-          <Mark kind="none" label="No commit is linked to this finding in the tracker" />
+          <div className="toolbar-group">
+            <Mark kind="warn" label="No commit is linked to this finding" />
+            <Button onClick={onFindCommits}>Find commits…</Button>
+          </div>
         )}
       </div>
 

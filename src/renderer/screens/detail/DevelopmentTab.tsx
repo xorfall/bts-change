@@ -6,24 +6,30 @@
 import type { FindingDetail } from '../../../shared/api.ts';
 import { WarnNotice } from '../../components/ErrorNotice.tsx';
 import { Mark } from '../../components/Mark.tsx';
-import { Empty } from '../../components/ui.tsx';
+import { Button, Empty } from '../../components/ui.tsx';
 import { call } from '../../lib/api.ts';
 import { dateTime, firstLine, plural, shortSha } from '../../lib/format.ts';
 
 const PR_MARK: Record<string, 'ok' | 'running' | 'none'> = { MERGED: 'ok', OPEN: 'running', DECLINED: 'none' };
 
-export const DevelopmentTab = ({ detail }: { detail: FindingDetail }) => {
+export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: FindingDetail; onFindCommits: () => void; onChanged: () => void }) => {
   if (!detail.row.syncedAt) return <Empty title="Not synced yet">Sync the finding to read its development.</Empty>;
   const repos = [...new Set([...detail.commits.map((c) => `${c.repo.projectKey}/${c.repo.slug}`), ...detail.pullRequests.map((p) => `${p.repo.projectKey}/${p.repo.slug}`)])];
   const open = (url: string): void => { if (url) void call('openExternal', url); };
+  const unlink = (repoKey: string, id: string): void => { void call('unlinkCommit', detail.row.key, repoKey, id).then(() => onChanged()); };
+  const manual = detail.commits.filter((c) => c.linkedBy === 'manual').length;
   return (
     <>
+      <div className="toolbar-group">
+        <span className="ui-muted">{plural(detail.commits.length, 'commit')} linked{manual ? `, ${manual} by hand` : ''}</span>
+        <span className="toolbar-end"><Button onClick={onFindCommits}>Find commits…</Button></span>
+      </div>
       {detail.developmentProblems.length ? (
         <WarnNotice title="The development data may be incomplete">
           {detail.developmentProblems.map((p) => <div key={p}>{p}</div>)}
         </WarnNotice>
       ) : null}
-      {!repos.length ? <Empty title="No development linked">The tracker lists no commit or pull request for this finding.</Empty> : null}
+      {!repos.length ? <Empty title="No development linked" action={<Button kind="primary" onClick={onFindCommits}>Find commits…</Button>}>The tracker lists no commit or pull request for this finding.</Empty> : null}
       {repos.map((repo) => {
         const commits = detail.commits.filter((c) => `${c.repo.projectKey}/${c.repo.slug}` === repo);
         const prs = detail.pullRequests.filter((p) => `${p.repo.projectKey}/${p.repo.slug}` === repo);
@@ -53,8 +59,8 @@ export const DevelopmentTab = ({ detail }: { detail: FindingDetail }) => {
             {commits.length ? (
               <div className="table-frame">
                 <table className="grid-table">
-                  <colgroup><col style={{ width: 96 }} /><col /><col style={{ width: 140 }} /><col style={{ width: 120 }} /><col style={{ width: 240 }} /></colgroup>
-                  <thead><tr><th>Commit</th><th>Message</th><th>Author</th><th>Date</th><th>Documents</th></tr></thead>
+                  <colgroup><col style={{ width: 96 }} /><col /><col style={{ width: 140 }} /><col style={{ width: 120 }} /><col style={{ width: 200 }} /><col style={{ width: 110 }} /></colgroup>
+                  <thead><tr><th>Commit</th><th>Message</th><th>Author</th><th>Date</th><th>Documents</th><th>Linked by</th></tr></thead>
                   <tbody>
                     {commits.map((c) => (
                       <tr key={c.id} className="row" onDoubleClick={() => open(c.url)} title={c.message}>
@@ -64,6 +70,9 @@ export const DevelopmentTab = ({ detail }: { detail: FindingDetail }) => {
                         <td>{dateTime(c.timestamp)}</td>
                         <td className="mono" title={c.documentPaths.join('\n')}>
                           {!c.filesComplete ? <Mark kind="unknown" label="File list incomplete" /> : c.documentPaths.length ? c.documentPaths.map((p) => p.split('/').pop()).join(', ') : <span className="ui-faint">{plural(c.files.length, 'file')}, no document</span>}
+                        </td>
+                        <td title={c.linkReasons.map((r) => r.words).join('\n')}>
+                          {c.linkedBy === 'manual' ? <button type="button" className="link-btn" onClick={() => unlink(`${c.repo.projectKey}/${c.repo.slug}`, c.id)} title="Remove this link">You · Unlink</button> : 'Tracker'}
                         </td>
                       </tr>
                     ))}

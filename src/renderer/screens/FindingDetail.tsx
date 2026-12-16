@@ -10,29 +10,36 @@ import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
 import { Button, Tabs } from '../components/ui.tsx';
 import { call, useCall } from '../lib/api.ts';
+import type { FindingTab, Navigator } from '../lib/navigation.ts';
+import { FindCommits } from './detail/FindCommits.tsx';
 import { ago, dateTime, itemsText } from '../lib/format.ts';
 import { ActivityTab } from './detail/ActivityTab.tsx';
 import { DevelopmentTab } from './detail/DevelopmentTab.tsx';
 import { DocumentsTab } from './detail/DocumentsTab.tsx';
 import { OverviewTab } from './detail/OverviewTab.tsx';
 
-type TabKey = 'overview' | 'documents' | 'development' | 'activity';
+type TabKey = FindingTab;
 
 interface Props {
   findingKey: string;
+  nav: Navigator;
+  revision: number;
+  onChanged: () => void;
   jobs: { current: import('../../shared/api.ts').JobView | null; last: import('../../shared/api.ts').JobView | null };
   onBack: () => void;
   onStart: (request: Args<'startJob'>[0]) => Promise<void>;
   onShowRef: (ref: string) => void;
 }
 
-export const FindingDetailPane = ({ findingKey, jobs, onBack, onStart, onShowRef }: Props) => {
-  const detail = useCall('findingDetail', [findingKey], [findingKey, jobs.last?.id ?? 0]);
-  const [tab, setTab] = useState<TabKey | null>(null);
+export const FindingDetailPane = ({ findingKey, nav, revision, onChanged, jobs, onBack, onStart, onShowRef }: Props) => {
+  const detail = useCall('findingDetail', [findingKey], [findingKey, revision]);
+  const [finding, setFinding] = useState(false);
+  const tab = nav.location.findingTab;
+  const setTab = (next: TabKey): void => nav.replace({ findingTab: next });
   const data = detail.data;
   useEffect(() => {
-    if (data && tab === null) setTab(data.documents.length ? 'documents' : 'overview');
-  }, [data, tab]);
+    if (data && tab === null) nav.replace({ findingTab: data.documents.length ? 'documents' : 'overview' });
+  }, [data, tab, nav]);
   if (!data) {
     return <div className="detail">{detail.error ? <div className="detail-body"><ErrorNotice error={detail.error} /></div> : null}</div>;
   }
@@ -75,11 +82,12 @@ export const FindingDetailPane = ({ findingKey, jobs, onBack, onStart, onShowRef
         { key: 'activity', label: 'Activity', count: data.activities.length },
       ]} />
       <div className="detail-body">
-        {tab === 'overview' || tab === null ? <OverviewTab detail={data} onOpenDocuments={() => setTab('documents')} /> : null}
-        {tab === 'documents' ? <DocumentsTab detail={data} running={running} onStart={onStart} onShowRef={onShowRef} /> : null}
-        {tab === 'development' ? <DevelopmentTab detail={data} /> : null}
+        {tab === 'overview' || tab === null ? <OverviewTab detail={data} onOpenDocuments={() => setTab('documents')} onFindCommits={() => setFinding(true)} /> : null}
+        {tab === 'documents' ? <DocumentsTab detail={data} running={running} onStart={onStart} onShowRef={onShowRef} onFindCommits={() => setFinding(true)} /> : null}
+        {tab === 'development' ? <DevelopmentTab detail={data} onFindCommits={() => setFinding(true)} onChanged={onChanged} /> : null}
         {tab === 'activity' ? <ActivityTab activities={data.activities} /> : null}
       </div>
+      {finding ? <FindCommits detail={data} running={running} onClose={() => setFinding(false)} onChanged={onChanged} onStart={onStart} /> : null}
     </section>
   );
 };

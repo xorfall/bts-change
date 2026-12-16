@@ -19,6 +19,12 @@ const data = path.resolve(root, process.env.DEMO_DATA ?? (screens ? '.data/scree
 if (screens || process.env.DEMO_FRESH === '1') rmSync(data, { recursive: true, force: true });
 
 const { startFakeRemote } = await import('./fake-remote/server.ts');
+const { sampleReview, SAMPLE_REVIEW_FILE } = await import('./fake-remote/sampleReview.ts');
+const { mkdirSync, writeFileSync } = await import('node:fs');
+mkdirSync(data, { recursive: true });
+const sampleFile = path.join(data, SAMPLE_REVIEW_FILE);
+writeFileSync(sampleFile, await sampleReview());
+console.log(`Sample review spreadsheet: ${sampleFile}`);
 const remote = await startFakeRemote({ port: 0 });
 const seed = {
   settings: {
@@ -38,7 +44,7 @@ const electron = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['elect
     ...process.env,
     BTS_CHANGE_DATA: data,
     BTS_CHANGE_SEED: JSON.stringify(seed),
-    ...(screens ? { BTS_CHANGE_SCREENS: path.resolve(root, process.env.SCREENS_DIR ?? 'screens') } : {}),
+    ...(screens ? { BTS_CHANGE_SCREENS: path.resolve(root, process.env.SCREENS_DIR ?? 'screens'), BTS_CHANGE_PICK_FILE: sampleFile } : {}),
   },
 });
 electron.on('exit', async (code) => {

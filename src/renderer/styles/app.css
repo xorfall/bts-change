@@ -28,7 +28,21 @@ html[lang] { text-transform: none; }
 .is-rail-compact .rail-label, .is-rail-compact .rail-badge { display: none; }
 .is-rail-compact .rail-item { justify-content: center; padding: 7px 0; }
 .rail-foot { margin-top: auto; }
-.main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.main { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+.back-btn { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.pill-btn { appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--status-warn-border); background: var(--status-warn-bg); color: var(--ink); font: 500 11.5px/1.6 var(--font-sans); white-space: nowrap; }
+.pill-btn:hover { background: var(--surface-subtle); }
+.modal-wide { width: min(880px, 100%); }
+.candidates { min-height: 240px; display: flex; flex-direction: column; gap: var(--space-2); }
+.candidate { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.candidate.is-linked { background: var(--surface-subtle); }
+.candidate-score { font-size: 15px; font-weight: 650; text-align: right; padding-top: 2px; }
+.candidate-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.candidate-line { display: flex; gap: var(--space-2); min-width: 0; }
+.candidate-meta { color: var(--ink-muted); font-size: 12px; }
+.chip-minus { color: var(--ink-muted); background: transparent; border: 1px solid var(--hairline); }
+
 
 /* Fixed-width job pill: progress never moves the bar (CHR-04). */
 .job-pill { appearance: none; display: inline-flex; align-items: center; gap: var(--space-2); width: 300px; min-height: 28px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--hairline); background: var(--surface); color: var(--ink-muted); font: 500 12px/1.1 var(--font-sans); overflow: hidden; }
@@ -207,3 +221,12 @@ html[lang] { text-transform: none; }
   .diag.show-side .diag-side { display: flex; }
   .findings.has-detail { grid-template-columns: 272px minmax(0, 1fr); }
 }
+
+/* ---------------------------------------------------------------- 9 Import, review items */
+.import-preview { min-height: 132px; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--pane-left); }
+.sample { display: flex; flex-direction: column; gap: 2px; }
+.column-list { display: flex; flex-direction: column; max-height: 320px; overflow: auto; }
+.column-option { appearance: none; text-align: left; padding: 6px 8px; border: none; background: transparent; color: var(--ink); border-radius: var(--radius-sm); font: 400 12.5px/1.3 var(--font-sans); }
+.column-option:hover { background: var(--surface-subtle); }
+.input.path-input { width: 260px; }
+.input.days-input { width: 72px; display: inline-block; }

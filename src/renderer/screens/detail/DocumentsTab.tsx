@@ -26,17 +26,18 @@ interface Props {
   running: boolean;
   onStart: (request: Args<'startJob'>[0]) => Promise<void>;
   onShowRef: (ref: string) => void;
+  onFindCommits: () => void;
 }
 
-export const DocumentsTab = ({ detail, running, onStart, onShowRef }: Props) => {
+export const DocumentsTab = ({ detail, running, onStart, onShowRef, onFindCommits }: Props) => {
   const [selectedId, setSelectedId] = useState<number | null>(detail.documents[0]?.id ?? null);
   const doc = detail.documents.find((d) => d.id === selectedId) ?? detail.documents[0];
   if (!doc) {
     return (
       <Empty title={detail.commits.length ? 'No document compared yet' : 'No commit is linked to this finding'} action={detail.commits.length ? (
         <Button kind="primary" disabled={running} onClick={() => void onStart({ kind: 'compare', keys: [detail.row.key] })}>Compare documents</Button>
-      ) : undefined}>
-        {detail.commits.length ? `${plural(detail.commits.length, 'commit')} linked; none compared yet.` : 'The tracker lists no development for it.'}
+      ) : <Button kind="primary" onClick={onFindCommits}>Find commits…</Button>}>
+        {detail.commits.length ? `${plural(detail.commits.length, 'commit')} linked; none compared yet.` : 'The tracker lists no development for it. Search the code host for commits that may belong to it and link them.'}
       </Empty>
     );
   }
@@ -53,7 +54,7 @@ export const DocumentsTab = ({ detail, running, onStart, onShowRef }: Props) => 
           ))}
         </div>
       ) : null}
-      <DocumentView key={doc.id} doc={doc} detail={detail} running={running} onStart={onStart} onShowRef={onShowRef} />
+      <DocumentView key={doc.id} doc={doc} detail={detail} running={running} onStart={onStart} onShowRef={onShowRef} onFindCommits={onFindCommits} />
     </>
   );
 };

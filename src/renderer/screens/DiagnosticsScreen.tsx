@@ -43,7 +43,7 @@ const HELP: readonly [string, string][] = [
   ['limit:200 order:asc', 'rows and order'],
 ];
 
-export const DiagnosticsScreen = ({ initialQuery, jobs }: { initialQuery: string | null; jobs: { current: JobView | null; history: readonly JobView[] } }) => {
+export const DiagnosticsScreen = ({ initialQuery, visible, jobs }: { initialQuery: string | null; visible: boolean; jobs: { current: JobView | null; history: readonly JobView[] } }) => {
   const [query, setQuery] = useState(initialQuery ?? 'lvl:warn since:1d');
   const [result, setResult] = useState<{ query: string; at: string; value: QueryResult } | null>(null);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -62,12 +62,15 @@ export const DiagnosticsScreen = ({ initialQuery, jobs }: { initialQuery: string
     } else setError(answer.error);
   };
 
+  // The place stays mounted: run again each time it is shown, with a query handed over by a
+  // "ref" link if there is a new one, else the one on screen.
   useEffect(() => {
+    if (!visible) return;
     if (initialQuery) setQuery(initialQuery);
     void run(initialQuery ?? query);
     void call('environment').then((r) => { if (r.ok) setEnv(r.value); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialQuery]);
+  }, [initialQuery, visible]);
 
   /** Pressing a group lists its lines (only for groups that are a filter term). */
   const drill = (group: string, key: string | number | null): void => {

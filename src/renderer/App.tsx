@@ -1,21 +1,34 @@
 /**
- * The shell: one left rail (Findings, Diagnostics, Settings), a top bar with the job pill.
- * Places are plain state, no router. To add a place: add it to PLACES and render it below.
+ * The shell: one left rail (Findings, Review items, Diagnostics, Settings), a top bar with Back
+ * and the job pill.
+ *
+ * Every place stays mounted and is only hidden when another is shown, so its filters, scroll
+ * position and inner state are kept (lib/navigation.ts). To add a place: add it to PLACES,
+ * ICONS and the list of mounted places below.
+ *
+ * `revision` grows whenever data changed here (a job finished, an import, a link); screens
+ * reload their data when it changes.
  */
 
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { JobPill } from './components/JobPill.tsx';
 import { Mark } from './components/Mark.tsx';
 import { useCall, useJobs } from './lib/api.ts';
+import { describe, useNavigator, type Place } from './lib/navigation.ts';
 import { DiagnosticsScreen } from './screens/DiagnosticsScreen.tsx';
 import { FindingsScreen } from './screens/FindingsScreen.tsx';
+import { ReviewScreen } from './screens/ReviewScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
-
-type Place = 'findings' | 'diagnostics' | 'settings';
 
 const ICONS: Record<Place, ReactElement> = {
   findings: <path d="M3 4h10M3 8h10M3 12h6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />,
+  review: (
+    <>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M2.5 6.5h11M6.5 6.5v7" stroke="currentColor" strokeWidth="1.4" />
+    </>
+  ),
   diagnostics: <path d="M2 9h3l2-5 2 8 2-5h3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />,
   settings: (
     <>
@@ -27,15 +40,19 @@ const ICONS: Record<Place, ReactElement> = {
 
 const PLACES: readonly { key: Place; label: string }[] = [
   { key: 'findings', label: 'Findings' },
+  { key: 'review', label: 'Review items' },
   { key: 'diagnostics', label: 'Diagnostics' },
   { key: 'settings', label: 'Settings' },
 ];
 
 export const App = () => {
-  const [place, setPlace] = useState<Place>('findings');
-  const [diagnosticsQuery, setDiagnosticsQuery] = useState<string | null>(null);
+  const nav = useNavigator();
+  const { location } = nav;
   const jobs = useJobs();
-  const settings = useCall('settings', [], [place]);
+  const [localRevision, setLocalRevision] = useState(0);
+  const revision = localRevision * 100_000 + (jobs.last?.id ?? 0);
+  const changed = useCallback(() => setLocalRevision((r) => r + 1), []);
+  const settings = useCall('settings', [], [location.place, localRevision]);
   const [compact, setCompact] = useState(window.innerWidth < 1200);
   useEffect(() => {
     const onResize = (): void => setCompact(window.innerWidth < 1200);
@@ -46,21 +63,22 @@ export const App = () => {
   const failedJobs = jobs.history.filter((j) => j.state === 'failed').length;
 
   /** Opens Diagnostics on one operation: used by every "ref" link. */
-  const showRef = (ref: string): void => {
-    setDiagnosticsQuery(`ref:${ref} order:asc`);
-    setPlace('diagnostics');
-  };
+  const showRef = useCallback((ref: string) => nav.push({ place: 'diagnostics', diagnosticsQuery: `ref:${ref} order:asc` }), [nav]);
+  const openFinding = useCallback((key: string) => nav.push({ place: 'findings', finding: key, findingTab: null }), [nav]);
 
   return (
     <div className={`shell${compact ? ' is-rail-compact' : ''}`}>
       <header className="topbar">
         <span className="brand">bts-change</span>
+        <button type="button" className="ui-btn btn-ghost back-btn" onClick={nav.back} disabled={!nav.previous} title="Back (Alt+Left)">
+          ← {nav.previous ? describe(nav.previous) : 'Back'}
+        </button>
         <span className="topbar-spacer" />
         <JobPill current={jobs.current} history={jobs.history} onShowRef={showRef} />
       </header>
       <nav className="rail" aria-label="Places">
         {PLACES.map((p) => (
-          <button key={p.key} type="button" className="rail-item" aria-current={place === p.key ? 'page' : undefined} onClick={() => setPlace(p.key)} title={p.label}>
+          <button key={p.key} type="button" className="rail-item" aria-current={location.place === p.key ? 'page' : undefined} onClick={() => nav.push({ place: p.key })} title={p.label}>
             <svg className="rail-icon" viewBox="0 0 16 16" aria-hidden="true">{ICONS[p.key]}</svg>
             <span className="rail-label">{p.label}</span>
             {p.key === 'settings' && missing ? <span className="rail-badge"><Mark kind="warn" title={`${missing} settings missing`} /></span> : null}
@@ -68,11 +86,18 @@ export const App = () => {
           </button>
         ))}
       </nav>
-      <main className="main">
-        {place === 'findings' ? <FindingsScreen jobs={jobs} missingSettings={settings.data?.missing ?? []} onOpenSettings={() => setPlace('settings')} onShowRef={showRef} /> : null}
-        {place === 'diagnostics' ? <DiagnosticsScreen initialQuery={diagnosticsQuery} jobs={jobs} /> : null}
-        {place === 'settings' ? <SettingsScreen onSaved={settings.reload} /> : null}
-      </main>
+      <div className="main" hidden={location.place !== 'findings'}>
+        <FindingsScreen nav={nav} jobs={jobs} revision={revision} onChanged={changed} missingSettings={settings.data?.missing ?? []} onOpenSettings={() => nav.push({ place: 'settings' })} onShowRef={showRef} />
+      </div>
+      <div className="main" hidden={location.place !== 'review'}>
+        <ReviewScreen nav={nav} revision={revision} onChanged={changed} onOpenFinding={openFinding} onShowRef={showRef} />
+      </div>
+      <div className="main" hidden={location.place !== 'diagnostics'}>
+        <DiagnosticsScreen initialQuery={location.diagnosticsQuery} visible={location.place === 'diagnostics'} jobs={jobs} />
+      </div>
+      <div className="main" hidden={location.place !== 'settings'}>
+        <SettingsScreen onSaved={changed} />
+      </div>
     </div>
   );
 };

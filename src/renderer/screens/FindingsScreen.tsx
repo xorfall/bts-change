@@ -10,12 +10,14 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FindingRow, JobView } from '../../shared/api.ts';
+import type { FindingRow, JobView, SkippedHit } from '../../shared/api.ts';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
 import { Button, Empty, Segmented, Toggles } from '../components/ui.tsx';
 import { VirtualRows } from '../components/VirtualRows.tsx';
 import { call, useCall } from '../lib/api.ts';
+import type { Navigator } from '../lib/navigation.ts';
+import { Modal } from '../components/Modal.tsx';
 import { ago, dateTime, itemsText, plural } from '../lib/format.ts';
 import { documentCell } from '../lib/states.ts';
 import { FindingDetailPane } from './FindingDetail.tsx';
@@ -26,28 +28,40 @@ type DocFilter = 'all' | 'none' | 'ready' | 'partial' | 'failed';
 type SyncFilter = 'all' | 'synced' | 'unsynced';
 
 interface Props {
+  nav: Navigator;
   jobs: { current: JobView | null; last: JobView | null };
+  /** Grows when data changed elsewhere; the list reloads. */
+  revision: number;
+  onChanged: () => void;
   missingSettings: readonly string[];
   onOpenSettings: () => void;
   onShowRef: (ref: string) => void;
 }
 
-export const FindingsScreen = ({ jobs, missingSettings, onOpenSettings, onShowRef }: Props) => {
+export const FindingsScreen = ({ nav, jobs, revision, onChanged, missingSettings, onOpenSettings, onShowRef }: Props) => {
   const [text, setText] = useState('');
   const [docTypes, setDocTypes] = useState<string[]>([]);
   const [docState, setDocState] = useState<DocFilter>('all');
   const [synced, setSynced] = useState<SyncFilter>('all');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [statuses, setStatuses] = useState<string[]>([]);
+  const [showSkipped, setShowSkipped] = useState(false);
+  const selected = nav.location.finding;
+  // Opening a finding from the full list is a step Back returns from; moving within the strip is not.
+  const setSelected = (key: string | null): void => {
+    if (key === null) nav.replace({ finding: null, findingTab: null });
+    else if (selected) nav.replace({ finding: key, findingTab: null });
+    else nav.push({ finding: key, findingTab: null });
+  };
   const [startError, setStartError] = useState<import('../../shared/api.ts').ErrorView | null>(null);
-  const query = useMemo(() => ({ text, docTypes, documentState: docState, synced, sort: 'item' as const }), [text, docTypes, docState, synced]);
-  const lastJobId = jobs.last?.id ?? 0;
-  const list = useCall('listFindings', [query], [query, lastJobId]);
+  const query = useMemo(() => ({ text, docTypes, statuses, documentState: docState, synced, sort: 'item' as const }), [text, docTypes, statuses, docState, synced]);
+  const list = useCall('listFindings', [query], [query, revision]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rows = list.data?.rows ?? [];
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && selected && !(e.target instanceof HTMLInputElement)) setSelected(null);
+      if (nav.location.place !== 'findings') return;
+      if (e.key === 'Escape' && selected && !(e.target instanceof HTMLInputElement) && !document.querySelector('.ui-modal')) setSelected(null);
       if (selected && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.altKey) {
         const index = rows.findIndex((r) => r.key === selected);
         const next = rows[index + (e.key === 'ArrowDown' ? 1 : -1)];
@@ -56,7 +70,7 @@ export const FindingsScreen = ({ jobs, missingSettings, onOpenSettings, onShowRe
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selected, rows]);
+  }, [selected, rows, nav.location.place]);
 
   const start = async (request: Parameters<typeof call<'startJob'>>[1]): Promise<void> => {
     const result = await call('startJob', request);
@@ -83,6 +97,7 @@ export const FindingsScreen = ({ jobs, missingSettings, onOpenSettings, onShowRe
           { value: 'all', label: 'All' }, { value: 'none', label: 'Not compared' }, { value: 'ready', label: 'Compared' }, { value: 'failed', label: 'Failed' },
         ]} />
         <Segmented label="Sync state" value={synced} onChange={setSynced} options={[{ value: 'all', label: 'All' }, { value: 'unsynced', label: 'Not synced' }]} />
+        {list.data?.statuses.length ? <Toggles label="Tracker status" options={list.data.statuses} values={statuses} onChange={setStatuses} /> : null}
         <div className="toolbar-end">
           <Button onClick={() => void start({ kind: 'discover' })} disabled={running} title="Search the issue tracker for findings">List from tracker</Button>
           <Button onClick={() => void start({ kind: 'sync', keys })} disabled={running || !keys.length} title="Fields, activity, commits and pull requests">Sync {keys.length}</Button>
@@ -91,8 +106,13 @@ export const FindingsScreen = ({ jobs, missingSettings, onOpenSettings, onShowRe
       </div>
       <div className="toolbar-note">
         {list.data?.lastDiscovery ? (
-          <span>Listed {ago(list.data.lastDiscovery.at)} · {plural(list.data.lastDiscovery.matched, 'finding')} · {list.data.lastDiscovery.rejected} other hits skipped</span>
+          <span>Listed {ago(list.data.lastDiscovery.at)} · {plural(list.data.lastDiscovery.matched, 'finding')}</span>
         ) : <span>Not listed from the tracker yet</span>}
+        {list.data?.lastDiscovery?.rejected ? (
+          <button type="button" className="pill-btn" onClick={() => setShowSkipped(true)} title="Search hits the title pattern did not accept">
+            <Mark kind="warn" /> Skipped · {list.data.lastDiscovery.rejected}
+          </button>
+        ) : null}
         <span>Showing {rows.length} of {list.data?.total ?? 0}</span>
       </div>
       {startError ? <div className="toolbar-note"><ErrorNotice error={startError} compact /></div> : null}
@@ -122,8 +142,9 @@ export const FindingsScreen = ({ jobs, missingSettings, onOpenSettings, onShowRe
             )}
           </div>
         )}
-        {selected ? <FindingDetailPane key={selected} findingKey={selected} jobs={jobs} onBack={() => setSelected(null)} onStart={start} onShowRef={onShowRef} /> : null}
+        {selected ? <FindingDetailPane key={selected} findingKey={selected} nav={nav} jobs={jobs} revision={revision} onChanged={onChanged} onBack={() => setSelected(null)} onStart={start} onShowRef={onShowRef} /> : null}
       </div>
+      {showSkipped ? <SkippedHits onClose={() => setShowSkipped(false)} /> : null}
     </>
   );
 };
@@ -168,5 +189,38 @@ const Strip = ({ rows, selected, onSelect }: { rows: readonly FindingRow[]; sele
         );
       })}
     </div>
+  );
+};
+
+/** The hits the last listing skipped, with why; read-only (the fix is in Settings › Title pattern). */
+const SkippedHits = ({ onClose }: { onClose: () => void }) => {
+  const hits = useCall('skippedHits', [], []);
+  const groups = new Map<string, SkippedHit[]>();
+  for (const hit of hits.data ?? []) groups.set(hit.reason, [...(groups.get(hit.reason) ?? []), hit]);
+  return (
+    <Modal title="Skipped hits" wide subtitle="Issues the search returned but the title pattern did not accept. Change the pattern in Settings if one of them is a finding." onClose={onClose}
+      footer={<><span className="ui-muted">{plural(hits.data?.length ?? 0, 'hit')}</span><Button onClick={onClose}>Close</Button></>}>
+      {hits.error ? <ErrorNotice error={hits.error} /> : null}
+      {[...groups.entries()].map(([reason, list]) => (
+        <div key={reason} className="section">
+          <div className="section-head"><h2>{reason}</h2><span className="section-meta">{list.length}</span></div>
+          <div className="table-frame">
+            <table className="grid-table">
+              <colgroup><col style={{ width: 120 }} /><col /><col style={{ width: 130 }} /></colgroup>
+              <thead><tr><th>Key</th><th>Title</th><th>Tracker status</th></tr></thead>
+              <tbody>
+                {list.map((hit) => (
+                  <tr key={hit.key} className="row" onDoubleClick={() => { if (hit.url) void call('openExternal', hit.url); }} title="Double-click to open in the tracker">
+                    <td className="mono">{hit.key}</td>
+                    <td className="wrap">{hit.summary}</td>
+                    <td>{hit.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </Modal>
   );
 };

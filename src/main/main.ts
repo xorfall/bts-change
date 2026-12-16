@@ -16,6 +16,7 @@ import { getLogger } from '../core/observability/log.ts';
 import type { SecretCipher } from '../core/infrastructure/settingsFiles.ts';
 import { ElectronNetTransport } from './electronTransport.ts';
 import { registerIpc } from './ipc.ts';
+import { NAV_CHANNEL } from '../shared/channels.ts';
 import { captureScreens } from './screens.ts';
 
 const log = getLogger('app');
@@ -64,6 +65,10 @@ const createWindow = (): BrowserWindow => {
   });
   if (!SCREENS) window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Windows sends the mouse's back button and the keyboard's Back key as an app command.
+  window.on('app-command', (_event, command) => {
+    if (command === 'browser-backward') window.webContents.send(NAV_CHANNEL, 'back');
+  });
   window.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith('file://') && !(DEV_SERVER && url.startsWith(DEV_SERVER))) event.preventDefault();
   });
@@ -93,7 +98,8 @@ const start = async (): Promise<void> => {
   const core = composed.core;
   // Links open only to the configured servers; refreshed from settings on focus and after jobs.
   let trustedOrigins: string[] = [];
-  registerIpc(core, composed.ring, () => trustedOrigins);
+  const pickFile = SCREENS ? process.env.BTS_CHANGE_PICK_FILE : undefined;
+  registerIpc(core, composed.ring, () => trustedOrigins, pickFile ? { pickFileFor: () => pickFile } : {});
   const refreshOrigins = (): void => {
     void core.settingsView().then((view) => {
       trustedOrigins = [view.settings.tracker.baseUrl, view.settings.codeHost.baseUrl].filter(Boolean).map((u) => new URL(u).origin);
