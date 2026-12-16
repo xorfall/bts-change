@@ -67,7 +67,6 @@ $wdDoNotSaveChanges = 0
 $wdAlertsNone = 0
 $msoAutomationSecurityForceDisable = 3
 $noPassword = 'no-password-given'
-$missing = [Type]::Missing
 
 $word = $null
 $shared = $false
@@ -78,12 +77,22 @@ $headDoc = $null
 $resultDoc = $null
 $exitCode = 1
 
+# Word declares the optional parameters of Documents.Open, SaveAs2, Close and Quit as
+# "VARIANT by reference". PowerShell's COM binder cannot pass a plain $true or 16 to such a
+# parameter ("Cannot convert the True value of type bool to type Object", 0x80131501), so
+# these four calls go through .NET reflection with NAMED arguments: IDispatch receives the
+# values as VARIANTs directly. CompareDocuments has typed parameters and is called normally.
+function Invoke-Named($Target, [string]$Method, [System.Collections.Specialized.OrderedDictionary]$Named) {
+  $names = [string[]]@($Named.Keys)
+  $values = [object[]]@($Named.Values)
+  return [System.__ComObject].InvokeMember($Method, [System.Reflection.BindingFlags]::InvokeMethod, $null, $Target, $values, $null, $null, $names)
+}
+
 function Open-ReadOnly($App, [string]$Path) {
-  # Open(FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument,
-  #      PasswordTemplate, Revert, WritePasswordDocument, WritePasswordTemplate, Format,
-  #      Encoding, Visible, OpenAndRepair, DocumentDirection, NoEncodingDialog)
-  return $App.Documents.Open($Path, $false, $true, $false, $noPassword, $noPassword, $false,
-    $missing, $missing, $missing, $missing, $false, $false, $missing, $true)
+  return Invoke-Named $App.Documents 'Open' ([ordered]@{
+    FileName = $Path; ConfirmConversions = $false; ReadOnly = $true; AddToRecentFiles = $false
+    PasswordDocument = $noPassword; PasswordTemplate = $noPassword; Revert = $false; NoEncodingDialog = $true
+  })
 }
 
 try {
@@ -112,19 +121,20 @@ try {
     $true, $true, $true, $true, $true, $true, $true, $true, $true, $true, $Author, $true)
   if ($null -eq $resultDoc) { throw 'Word returned no compared document' }
   $revisions = [int]$resultDoc.Revisions.Count
-  $resultDoc.SaveAs2($Out, $wdFormatDocumentDefault)
+  [void](Invoke-Named $resultDoc 'SaveAs2' ([ordered]@{ FileName = $Out; FileFormat = $wdFormatDocumentDefault; AddToRecentFiles = $false }))
 
   Write-Result @{ ok = $true; revisions = $revisions; wordVersion = $version; sharedWord = $shared }
   $exitCode = 0
 } catch {
   $ex = $_.Exception
-  while ($null -ne $ex.InnerException -and ($ex -is [System.Management.Automation.MethodInvocationException])) { $ex = $ex.InnerException }
+  # Reflection wraps Word's own error in TargetInvocationException; PowerShell in MethodInvocationException.
+  while ($null -ne $ex.InnerException -and ($ex -is [System.Management.Automation.MethodInvocationException] -or $ex -is [System.Reflection.TargetInvocationException])) { $ex = $ex.InnerException }
   Write-Result @{ ok = $false; error = [string]$ex.Message; hresult = ('0x{0:X8}' -f $ex.HResult) }
   $exitCode = 1
 } finally {
   foreach ($doc in @($resultDoc, $headDoc, $baseDoc)) {
     if ($null -ne $doc) {
-      try { $doc.Close($wdDoNotSaveChanges) } catch { [Console]::Error.WriteLine('Closing a document failed: ' + $_.Exception.Message) }
+      try { [void](Invoke-Named $doc 'Close' ([ordered]@{ SaveChanges = $wdDoNotSaveChanges })) } catch { [Console]::Error.WriteLine('Closing a document failed: ' + $_.Exception.Message) }
     }
   }
   if ($null -ne $word) {
@@ -133,7 +143,7 @@ try {
       try { if ($null -ne $oldAlerts) { $word.DisplayAlerts = $oldAlerts } } catch { [Console]::Error.WriteLine('DisplayAlerts not restored: ' + $_.Exception.Message) }
       try { if ($null -ne $oldSecurity) { $word.AutomationSecurity = $oldSecurity } } catch { [Console]::Error.WriteLine('AutomationSecurity not restored: ' + $_.Exception.Message) }
     } else {
-      try { $word.Quit($wdDoNotSaveChanges) } catch { [Console]::Error.WriteLine('Word did not quit: ' + $_.Exception.Message) }
+      try { [void](Invoke-Named $word 'Quit' ([ordered]@{ SaveChanges = $wdDoNotSaveChanges })) } catch { [Console]::Error.WriteLine('Word did not quit: ' + $_.Exception.Message) }
     }
   }
   foreach ($com in @($resultDoc, $headDoc, $baseDoc, $word)) {
