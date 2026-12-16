@@ -7,7 +7,7 @@
  *
  * Adding a failure class: add one entry to `CATALOG`. Keep a code stable forever; change its
  * title or hint freely. Prefixes: TRK issue tracker, HOST code host, DOC documents,
- * CFG configuration, NET network/TLS, STO storage, APP everything else.
+ * CFG configuration, NET network/TLS, IMP imported files, STO storage, APP everything else.
  */
 
 export interface ErrorSpec {
@@ -41,6 +41,9 @@ export const CATALOG = {
   'E-DOC-003': { title: 'Word compare timed out', hint: 'Word did not finish in time; close stuck WINWORD processes and retry.' },
   'E-DOC-004': { title: 'No compare engine available', hint: 'Install Word or allow the built-in engine in Settings.' },
   'E-DOC-005': { title: 'Built-in compare failed', hint: 'The built-in engine could not compare these versions; see details.' },
+  'E-IMP-001': { title: 'File is not an Excel workbook', hint: 'Save it as .xlsx (Excel Workbook) and import again; .xls and .csv are not read.' },
+  'E-IMP-002': { title: 'No header row found', hint: 'The sheet needs a header row with at least the No and comment columns; see the details for what was found.' },
+  'E-IMP-003': { title: 'Spreadsheet could not be read', hint: 'The file is damaged or uses a feature this reader does not know; see details.' },
   'E-STO-001': { title: 'Database error', hint: 'The local database could not be read or written; see details.' },
   'E-STO-002': { title: 'Database is newer than this program', hint: 'Update the program (git pull, npm install) before opening this data folder.' },
   'E-APP-400': { title: 'Request invalid', hint: 'A parameter is missing or wrong; see details.' },
