@@ -1,0 +1,79 @@
+/**
+ * Offscreen pictures of the real window, for visual checks without opening a window
+ * (`npm run screens`). Active only when BTS_CHANGE_SCREENS names an output folder.
+ *
+ * Each step runs JavaScript in the page (usually a click on a selector), waits for the page
+ * to settle, then saves `<name>-<theme>.png`. To add a picture, add a step to STEPS.
+ */
+
+import type { BrowserWindow } from 'electron';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { getLogger } from '../core/observability/log.ts';
+
+const log = getLogger('screens');
+
+interface Step {
+  readonly name: string;
+  /** JavaScript run in the page before the picture; may return a promise. */
+  readonly script?: string;
+  readonly waitMs?: number;
+}
+
+const click = (selector: string, text?: string): string => `(() => {
+  const all = [...document.querySelectorAll(${JSON.stringify(selector)})];
+  const el = ${text ? `all.find((e) => e.textContent.includes(${JSON.stringify(text)}))` : 'all[0]'};
+  if (!el) throw new Error('not found: ${selector} ${text ?? ''}');
+  el.click();
+})()`;
+
+const STEPS: readonly Step[] = [
+  { name: 'findings', script: click('.rail-item', 'Findings'), waitMs: 600 },
+  { name: 'detail-documents', script: click('tr.row', 'DEMO-1'), waitMs: 900 },
+  { name: 'detail-overview', script: click('.tab', 'Overview'), waitMs: 400 },
+  { name: 'detail-development', script: click('.tab', 'Development'), waitMs: 400 },
+  { name: 'detail-activity', script: click('.tab', 'Activity'), waitMs: 400 },
+  { name: 'detail-added-document', script: `${click('.strip-row', 'DEMO-2')}; setTimeout(() => ${click('.tab', 'Documents')}, 500)`, waitMs: 1200 },
+  { name: 'diagnostics', script: click('.rail-item', 'Diagnostics'), waitMs: 900 },
+  { name: 'diagnostics-groups', script: `(() => { const i = document.querySelector('.query'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'since:1d group:event'); i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('form.toolbar').requestSubmit(); })()`, waitMs: 700 },
+  { name: 'settings', script: click('.rail-item', 'Settings'), waitMs: 600 },
+];
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Optional DOM audit: when BTS_CHANGE_UI_AUDIT names a copy of the UI handbook's ui-audit.js,
+ * it runs after every picture and the findings are written to audit.json beside the pictures.
+ * Diagnostics is audited without the leakage scan (raw events and fields are its content).
+ */
+const auditScript = (): string | null => {
+  const file = process.env.BTS_CHANGE_UI_AUDIT;
+  return file && existsSync(file) ? readFileSync(file, 'utf8') : null;
+};
+
+export const captureScreens = async (window: BrowserWindow, folder: string, before: () => Promise<void>): Promise<void> => {
+  mkdirSync(folder, { recursive: true });
+  await before();
+  const audit = auditScript();
+  const audits: Record<string, unknown> = {};
+  for (const theme of ['light', 'dark'] as const) {
+    await window.webContents.executeJavaScript(`localStorage.setItem('bts.theme', '${theme}'); location.reload();`);
+    await sleep(1200);
+    for (const step of STEPS) {
+      try {
+        if (step.script) await window.webContents.executeJavaScript(step.script);
+        await sleep(step.waitMs ?? 500);
+        const image = await window.webContents.capturePage();
+        writeFileSync(path.join(folder, `${step.name}-${theme}.png`), image.toPNG());
+        if (audit) {
+          const options = JSON.stringify({ profile: 'desktop-workbench', skipLeakage: step.name.startsWith('diagnostics') });
+          audits[`${step.name}-${theme}`] = await window.webContents.executeJavaScript(`(() => { ${audit}; return window.__uiAudit(${options}); })()`);
+        }
+      } catch (error) {
+        log.error('screens.step_failed', `Picture ${step.name} failed`, { step: step.name, theme }, error);
+      }
+    }
+  }
+  if (audit) writeFileSync(path.join(folder, 'audit.json'), JSON.stringify(audits, null, 2));
+  log.info('screens.done', 'Pictures saved', { folder, audited: Boolean(audit) });
+};

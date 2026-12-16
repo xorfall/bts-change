@@ -1,0 +1,47 @@
+/**
+ * Runs the app against the fake servers (tools/fake-remote) with its own data folder, so the
+ * whole flow can be tried without the real issue tracker and code host.
+ *
+ *   npm run demo                 opens the window
+ *   npm run screens              renders pictures offscreen into screens/ and quits
+ *
+ * Options (environment): DEMO_DATA (data folder, default .data/demo), BTS_CHANGE_WINDOW
+ * (e.g. 1024x640), DEMO_FRESH=1 (start from an empty data folder).
+ */
+import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const screens = process.argv.includes('--screens');
+const data = path.resolve(root, process.env.DEMO_DATA ?? (screens ? '.data/screens' : '.data/demo'));
+if (screens || process.env.DEMO_FRESH === '1') rmSync(data, { recursive: true, force: true });
+
+const { startFakeRemote } = await import('./fake-remote/server.ts');
+const remote = await startFakeRemote({ port: 0 });
+const seed = {
+  settings: {
+    tracker: { baseUrl: remote.jiraUrl, authKind: 'bearer' },
+    codeHost: { baseUrl: remote.bitbucketUrl, authKind: 'bearer' },
+    network: { transport: 'node', caFile: null, verifyTls: true },
+    titlePattern: { prefix: 'Sample Review', docTypes: ['ABC', 'DEF', 'GHI'], separator: '//', itemPrefix: 'AI-' },
+  },
+  secrets: { 'tracker.token': 'demo-token', 'codeHost.token': 'demo-token' },
+};
+console.log(`Fake servers: ${remote.jiraUrl} and ${remote.bitbucketUrl}; data folder ${data}`);
+const electron = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['electron', '.'], {
+  cwd: root,
+  stdio: 'inherit',
+  shell: process.platform === 'win32',
+  env: {
+    ...process.env,
+    BTS_CHANGE_DATA: data,
+    BTS_CHANGE_SEED: JSON.stringify(seed),
+    ...(screens ? { BTS_CHANGE_SCREENS: path.resolve(root, process.env.SCREENS_DIR ?? 'screens') } : {}),
+  },
+});
+electron.on('exit', async (code) => {
+  await remote.close();
+  process.exit(code ?? 0);
+});
