@@ -108,7 +108,11 @@ export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onSho
           <div>
             <span className="ui-kicker">Commits</span>
             <span className="chips">{f.commits.length ? f.commits.map((c) => <span key={c.id} className="chip mono" title={firstLine(c.message)}>{shortSha(c.id)}</span>) : <span className="ui-faint">None linked</span>}</span>
-            {f.commits.some((c) => c.linkedBy === 'manual') ? <span className="ui-muted">some linked by hand</span> : null}
+            {f.commits.some((c) => c.linkedBy !== 'tracker') ? (
+              <span className="ui-muted">
+                {[f.commits.some((c) => c.linkedBy === 'message') ? 'some from links in the messages' : '', f.commits.some((c) => c.linkedBy === 'manual') ? 'some by hand' : ''].filter(Boolean).join(', ')}
+              </span>
+            ) : null}
           </div>
           <div>
             <span className="ui-kicker">Other items of {finding?.key ?? 'the finding'}</span>

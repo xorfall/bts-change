@@ -18,10 +18,11 @@ export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: F
   const open = (url: string): void => { if (url) void call('openExternal', url); };
   const unlink = (repoKey: string, id: string): void => { void call('unlinkCommit', detail.row.key, repoKey, id).then(() => onChanged()); };
   const manual = detail.commits.filter((c) => c.linkedBy === 'manual').length;
+  const fromMessages = detail.commits.filter((c) => c.linkedBy === 'message').length;
   return (
     <>
       <div className="toolbar-group">
-        <span className="ui-muted">{plural(detail.commits.length, 'commit')} linked{manual ? `, ${manual} by hand` : ''}</span>
+        <span className="ui-muted">{plural(detail.commits.length, 'commit')} linked{fromMessages ? `, ${fromMessages} from links in the messages` : ''}{manual ? `, ${manual} by hand` : ''}</span>
         <span className="toolbar-end"><Button onClick={onFindCommits}>Find commits…</Button></span>
       </div>
       {detail.developmentProblems.length ? (
@@ -72,7 +73,12 @@ export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: F
                           {!c.filesComplete ? <Mark kind="unknown" label="File list incomplete" /> : c.documentPaths.length ? c.documentPaths.map((p) => p.split('/').pop()).join(', ') : <span className="ui-faint">{plural(c.files.length, 'file')}, no document</span>}
                         </td>
                         <td title={c.linkReasons.map((r) => r.words).join('\n')}>
-                          {c.linkedBy === 'manual' ? <button type="button" className="link-btn" onClick={() => unlink(`${c.repo.projectKey}/${c.repo.slug}`, c.id)} title="Remove this link">You · Unlink</button> : 'Tracker'}
+                          {c.linkedBy === 'tracker' ? 'Tracker' : (
+                            <button type="button" className="link-btn" onClick={() => unlink(`${c.repo.projectKey}/${c.repo.slug}`, c.id)}
+                              title={`${c.linkReasons.map((r) => r.words).join('\n')}\n\nUnlink${c.linkedBy === 'message' ? ': the next sync will not bring it back' : ''}`}>
+                              {c.linkedBy === 'message' ? 'Message' : 'You'} · Unlink
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

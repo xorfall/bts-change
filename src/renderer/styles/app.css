@@ -296,3 +296,9 @@ html[lang] { text-transform: none; }
   .ai-band { grid-template-columns: minmax(0, 1fr); }
 }
 .ai-band .link-btn, .doc-page > .link-btn { align-self: flex-start; text-align: left; }
+
+/* Find commits: links named in the finding's messages. */
+.named { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--hairline-strong); }
+.named-link { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--hairline); }
+.named-head { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; font-size: 12px; }
+.named-context { margin: 0; color: var(--ink-muted); font-style: italic; line-height: 1.5; }

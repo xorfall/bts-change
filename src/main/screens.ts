@@ -35,7 +35,7 @@ const STEPS: readonly Step[] = [
   { name: 'detail-activity', script: click('.tab', 'Activity'), waitMs: 400 },
   { name: 'detail-added-document', script: `${click('.strip-row', 'DEMO-2')}; setTimeout(() => ${click('.tab', 'Documents')}, 500)`, waitMs: 1200 },
   { name: 'findings-skipped', script: `${click('.rail-item', 'Findings')}; setTimeout(() => ${click('.pill-btn')}, 300)`, waitMs: 900 },
-  { name: 'find-commits', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => ${click('.tab', 'Development')}, 200); setTimeout(() => ${click('.ui-btn', 'Find commits')}, 600)`, waitMs: 2200 },
+  { name: 'find-commits', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => ${click('.strip-row', 'DEMO-1')}, 200); setTimeout(() => ${click('.tab', 'Development')}, 700); setTimeout(() => ${click('.ui-btn', 'Find commits')}, 1100)`, waitMs: 2600 },
   { name: 'review-import', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => ${click('.rail-item', 'Review items')}, 200); setTimeout(() => ${click('.ui-btn', 'Import spreadsheet')}, 700)`, waitMs: 2000 },
   { name: 'review-items', script: click('.ui-modal-foot .ui-btn-primary'), waitMs: 1200 },
   { name: 'review-detail', script: click('.ai-row', '2.1 Inputs'), waitMs: 900 },
