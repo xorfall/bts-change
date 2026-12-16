@@ -1,0 +1,40 @@
+{
+  "errors": [],
+  "detail": [
+    {
+      "branches": [],
+      "pullRequests": [
+        {
+          "author": { "name": "Sam Roe" },
+          "id": "#12",
+          "name": "DEMO-2 Create the DEF document",
+          "status": "MERGED",
+          "url": "https://code.example.test/projects/DOC/repos/documents/pull-requests/12",
+          "source": { "branch": "feature/DEMO-2-def" },
+          "destination": { "branch": "main" },
+          "reviewers": [{ "name": "Alex Doe", "approved": true }, { "name": "Sam Roe" }],
+          "lastUpdate": "2026-12-01T10:00:00.000+0300",
+          "repositoryName": "Documents",
+          "repositoryUrl": "https://code.example.test/projects/DOC/repos/documents"
+        },
+        {
+          "id": "#7",
+          "name": "Personal change",
+          "status": "OPEN",
+          "url": "https://code.example.test/users/adoe/repos/notes/pull-requests?id=x",
+          "lastUpdate": 1796108400000,
+          "repositoryUrl": "https://code.example.test/users/adoe/repos/notes"
+        },
+        {
+          "id": "#12",
+          "name": "the same pull request again",
+          "status": "MERGED",
+          "url": "https://code.example.test/projects/DOC/repos/documents/pull-requests/12/overview",
+          "lastUpdate": "2026-12-01T10:00:00.000+0300",
+          "repositoryUrl": "https://code.example.test/projects/DOC/repos/documents"
+        }
+      ],
+      "_instance": { "name": "Code Host", "type": "stash" }
+    }
+  ]
+}

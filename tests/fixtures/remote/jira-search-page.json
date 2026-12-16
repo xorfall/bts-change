@@ -1,0 +1,10 @@
+{
+  "expand": "names,schema",
+  "startAt": 0,
+  "maxResults": 2,
+  "total": 5,
+  "issues": [
+    { "id": "10001", "key": "DEMO-1", "fields": { "summary": "Sample Review ABC//AI-12, 13", "status": { "name": "Reviewed" }, "updated": "2026-12-01T10:00:00.000+0300" } },
+    { "id": "10004", "key": "DEMO-4", "fields": { "summary": "Sample Review planning", "status": { "name": "Open" }, "updated": "2026-12-01T01:30:00.000-0500" } }
+  ]
+}

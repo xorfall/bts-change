@@ -1,0 +1,13 @@
+{
+  "id": "d1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "displayId": "d1b2c3d4e5f",
+  "author": { "name": "sroe", "emailAddress": "sam.roe@example.com", "displayName": "Sam Roe" },
+  "authorTimestamp": 1796108400000,
+  "committer": { "name": "sroe" },
+  "committerTimestamp": 1796108400000,
+  "message": "Merge pull request #1 in DOC/documents from feature/DEMO-2-def to main",
+  "parents": [
+    { "id": "e1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "displayId": "e1b2c3d4e5f" },
+    { "id": "f1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "displayId": "f1b2c3d4e5f" }
+  ]
+}

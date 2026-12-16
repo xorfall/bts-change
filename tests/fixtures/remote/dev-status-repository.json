@@ -1,0 +1,77 @@
+{
+  "errors": [],
+  "detail": [
+    {
+      "repositories": [
+        {
+          "name": "Documents",
+          "url": "https://code.example.test/projects/DOC/repos/documents",
+          "commits": [
+            {
+              "id": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "displayId": "a1b2c3d4e5f",
+              "authorTimestamp": "2026-12-01T10:00:00.000+0300",
+              "url": "https://code.example.test/projects/DOC/repos/documents/commits/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "author": { "name": "Sam Roe" },
+              "merge": false,
+              "message": "DEMO-2 Create the DEF document",
+              "fileCount": 12,
+              "files": [
+                { "path": "docs/DEF.docx", "changeType": "ADDED", "url": "" },
+                { "path": "docs/DEF/figures/fig-01.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-02.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-03.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-04.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-05.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-06.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-07.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-08.svg", "changeType": "ADDED" },
+                { "path": "docs/DEF/figures/fig-09.svg", "changeType": "ADDED" }
+              ]
+            },
+            {
+              "id": "b1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "displayId": "b1b2c3d4e5f",
+              "authorTimestamp": 1796108400000,
+              "author": { "name": "Alex Doe" },
+              "merge": true,
+              "message": "Merge pull request #1",
+              "fileCount": 3,
+              "files": [
+                { "path": "docs/ABC.docx", "changeType": "MODIFIED" },
+                { "path": "docs/OLD.docx", "changeType": "DELETED" },
+                { "path": "docs/NEW.docx", "changeType": "MOVED" }
+              ]
+            },
+            {
+              "id": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "displayId": "a1b2c3d4e5f",
+              "authorTimestamp": "2026-12-01T10:00:00.000+0300",
+              "author": { "name": "Sam Roe" },
+              "message": "the same commit listed twice",
+              "files": []
+            }
+          ]
+        },
+        {
+          "name": "notes",
+          "url": "https://code.example.test/users/adoe/repos/notes",
+          "commits": [
+            {
+              "id": "c1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+              "authorTimestamp": "2026-12-01T10:00:00.000+0300",
+              "message": "Personal note",
+              "files": [{ "path": "notes/todo.txt", "changeType": "COPIED" }, { "path": "x", "changeType": "RENAMED_SOMEHOW" }]
+            }
+          ]
+        },
+        {
+          "name": "Elsewhere",
+          "url": "https://other.example.test/some/where",
+          "commits": []
+        }
+      ],
+      "_instance": { "name": "Code Host", "type": "stash" }
+    }
+  ]
+}

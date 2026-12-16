@@ -1,0 +1,15 @@
+{
+  "fromHash": "e1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "toHash": "d1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "size": 4,
+  "limit": 4,
+  "isLastPage": false,
+  "nextPageStart": 4,
+  "start": 0,
+  "values": [
+    { "path": { "components": ["docs", "ABC.docx"], "name": "ABC.docx", "toString": "docs/ABC.docx" }, "type": "MODIFY", "nodeType": "FILE" },
+    { "path": { "toString": "docs/NEW.docx" }, "srcPath": { "toString": "docs/OLD.docx" }, "type": "MOVE" },
+    { "path": { "toString": "docs/GONE.docx" }, "type": "DELETE" },
+    { "path": { "toString": "docs/ODD.bin" }, "type": "SOMETHING_NEW" }
+  ]
+}

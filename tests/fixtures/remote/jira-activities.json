@@ -1,0 +1,22 @@
+{
+  "comments": [
+    { "id": "20002", "author": { "displayName": "Alex Doe" }, "body": "Second comment.", "created": "2026-12-01T12:00:00.000+0300" },
+    { "id": "20001", "author": { "displayName": "Sam Roe" }, "body": "First comment.", "created": "2026-12-01T09:00:00.000+0300" },
+    { "id": "20003", "body": "No author.", "created": "2026-12-01T12:00:00.000+0300" }
+  ],
+  "histories": [
+    {
+      "id": "30001",
+      "author": { "displayName": "Alex Doe" },
+      "created": "2026-12-01T12:00:00.000+0300",
+      "items": [
+        { "field": "status", "fieldtype": "jira", "from": "1", "fromString": "Open", "to": "3", "toString": "In Progress" },
+        { "field": "resolution", "fieldtype": "jira", "from": null, "fromString": null, "to": "10000", "toString": "Done" }
+      ]
+    }
+  ],
+  "worklogs": [
+    { "id": "40001", "author": { "displayName": "Alex Doe" }, "comment": "Updated the inputs.", "created": "2026-12-01T08:00:00.000+0300", "started": "2026-12-01T06:00:00.000+0300", "timeSpentSeconds": 7200 },
+    { "id": "40002", "started": "2026-12-01T13:00:00.000+0300" }
+  ]
+}

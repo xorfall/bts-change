@@ -1,0 +1,7 @@
+{
+  "errors": [
+    { "error": "Unable to connect to the linked server.", "instance": { "name": "Code Host", "type": "stash", "baseUrl": "https://code.example.test" } },
+    "A plain text problem"
+  ],
+  "detail": []
+}
