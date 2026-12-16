@@ -13,6 +13,10 @@ For every work item whose title matches a configured pattern it keeps:
   as structured items (inserted / deleted / modified paragraphs with their heading, table
   cell, before and after text, word-level edits).
 
+It also imports review-comment spreadsheets (.xlsx) and matches every review item to the work
+items by document type and item number, proposes commits for work items the tracker links none
+to, and keeps the links made by hand.
+
 It works fully offline against servers on the local network and writes everything it does to
 logs that can be queried from the Diagnostics screen.
 

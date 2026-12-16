@@ -31,7 +31,7 @@ Diagnostics has one query line. Terms are ANDed; `-term` negates.
 | `limit:200 order:asc` | rows and order |
 
 Components: `app`, `core`, `ipc`, `jobs`, `discover`, `sync`, `documents`, `tracker`, `host`,
-`docx`, `ui` (window-side errors), `screens`.
+`docx`, `review`, `xlsx`, `links`, `ui` (window-side errors), `screens`.
 
 ## Playbook: which query for which symptom
 
@@ -46,6 +46,8 @@ Components: `app`, `core`, `ipc`, `jobs`, `discover`, `sync`, `documents`, `trac
 | A compare failed | `comp:documents,docx lvl:warn since:1d` | engine, fallback, `E-DOC-*` |
 | Word problems | `event:compare* comp:docx since:1d` | Word's own message in the fields |
 | The window misbehaves | `comp:ui since:1h` | window errors with stack |
+| A spreadsheet does not import | `comp:review,xlsx since:1h order:asc` | the header found, items, rows not read, `E-IMP-*` |
+| Find commits proposes nothing | `comp:links,host since:1h order:asc` | repositories and paths searched, commits listed |
 
 Pressing a row shows its fields and stack; **Show the whole operation ›** opens its ref.
 

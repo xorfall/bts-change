@@ -9,11 +9,22 @@
 | Finding › Documents | `screens/detail/DocumentsTab.tsx` | Reading with sticky groups | What exactly changed in each document, and was other work mixed in? |
 | Finding › Development | `screens/detail/DevelopmentTab.tsx` | Tables | Which commits and pull requests are linked |
 | Finding › Activity | `screens/detail/ActivityTab.tsx` | Stream | What happened on the item, in order |
+| Review items | `screens/ReviewScreen.tsx`, `ImportDialog.tsx` | Table explorer, then master strip + detail | Which review items have a finding, which have none or several, which findings cite items the sheet lacks? |
+| Finding › Find commits | `screens/detail/FindCommits.tsx` | Dialog | Which commits may belong to a finding the tracker links none to? |
 | Diagnostics | `screens/DiagnosticsScreen.tsx` | Table explorer, photographable | What went wrong, where, when |
 | Settings | `screens/SettingsScreen.tsx` | Single-column form | How it connects and what it looks for |
 
-Shell (`App.tsx`): one left rail (compact under 1200 px), a top bar with the fixed-width job
-pill (`components/JobPill.tsx`).
+Shell (`App.tsx`): one left rail (compact under 1200 px), a top bar with Back and the fixed-width
+job pill (`components/JobPill.tsx`).
+
+## Navigation
+
+`lib/navigation.ts` keeps the current Location (place, open finding and tab, open review item,
+diagnostics query) and a history. Every place stays mounted and is only hidden, so filters and
+scroll survive switching. Moving to another place, opening a finding from the full list and
+following a link between places push history; moving inside a strip, switching tabs and closing
+a detail replace it. Back: the top bar button, Alt+Left, the mouse back button, Windows'
+browser-back command.
 
 ## Building blocks
 
@@ -27,6 +38,7 @@ pill (`components/JobPill.tsx`).
 | `Facts` | label/value pairs; empty values say "Not set" |
 | `Disclosure` | one level of "Show ›" |
 | `Popover` | anchored panel, closes on Escape / outside click |
+| `Modal` | top-anchored dialog, Tab stays inside, Escape closes |
 | `VirtualRows` | long tables |
 | `lib/format.ts` | every date, commit, count and path format |
 | `lib/states.ts` | the words and marks of every state |
