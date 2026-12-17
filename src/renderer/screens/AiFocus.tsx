@@ -8,6 +8,7 @@
 
 import { useState } from 'react';
 import type { AiFocus, AiRow, Args, CommitView, ErrorView, ItemRef, MatchedChange } from '../../shared/api.ts';
+import { DiffText } from '../components/DiffText.tsx';
 import { CommitTable, UnlinkButton } from '../components/CommitTable.tsx';
 import { ErrorNotice, WarnNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
@@ -340,10 +341,7 @@ const ChangeLine = ({ change, assign, showWhere = false, showFinding = false }: 
       <div>
         {showWhere ? <div className="doc-where mono">{item.location.split(' > ').pop()}</div> : null}
         {item.cell ? <div className="doc-where">{item.caption ? `${item.caption.split('\n')[0]} · ` : ''}<span className="mono">{item.cell}</span></div> : null}
-        <p className="diff ui-selectable">
-          {item.segments.length ? item.segments.map((s, i) => (s.op === 'insert' ? <ins key={i}>{s.text}</ins> : s.op === 'delete' ? <del key={i}>{s.text}</del> : <span key={i}>{s.text}</span>))
-            : item.kind === 'inserted' ? <ins>{item.after}</ins> : item.kind === 'deleted' ? <del>{item.before}</del> : item.after}
-        </p>
+        <DiffText item={item} />
         {item.note ? <div className="ui-faint">{item.note}</div> : null}
         {showFinding ? <div className="doc-where">by <span className="mono">{change.findings.join(', ')}</span></div> : null}
         {assign ? <Belongs change={change} assign={assign} /> : null}

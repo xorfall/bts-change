@@ -26,7 +26,7 @@ npm start              # the app on real settings
 ```
 src/core/domain          pure: models, title pattern, wiki tables, document ranges, stats
 src/core/application     use cases + ports (interfaces) + settings schema + jobs + CoreService
-src/core/infrastructure  adapters: tracker/, codehost/, docx/, store/, http/, settings files
+src/core/infrastructure  adapters: tracker/, codehost/, docx/, store/, http/, agent/, settings files
 src/core/observability   logging, tracing, query language (used by all but domain)
 src/core/composition.ts  the ONLY place that picks implementations
 src/main                 Electron main: window, IPC (validated), network transport, crash capture

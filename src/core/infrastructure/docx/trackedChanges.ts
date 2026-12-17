@@ -90,6 +90,27 @@ const clip = (text: string): string | null => {
   return trimmed.length > CONTEXT_CHARS ? `${trimmed.slice(0, CONTEXT_CHARS)}…` : trimmed;
 };
 
+/** Numbers headings a list numbers, as Word shows them ("5.1.2 Title"), in document order. */
+export class HeadingNumbers {
+  private readonly headings: HeadingResolver;
+  /** Counters per level (1-9). */
+  private readonly counters: number[] = new Array(10).fill(0);
+
+  constructor(headings: HeadingResolver) {
+    this.headings = headings;
+  }
+
+  textOf(p: Element, level: number): string {
+    const text = paragraphText(p).trim();
+    if (!this.headings.numbered(p)) return text;
+    this.counters[level] = (this.counters[level] ?? 0) + 1;
+    for (let deeper = level + 1; deeper < this.counters.length; deeper++) this.counters[deeper] = 0;
+    if (MANUAL_NUMBER.test(text)) return text;
+    const number = this.counters.slice(1, level + 1).map((n) => Math.max(n, 1)).join('.');
+    return `${number} ${text}`;
+  }
+}
+
 class Walker {
   readonly items: Draft[] = [];
   /** The paragraph of each item, by the same index. */
@@ -97,8 +118,7 @@ class Walker {
   private readonly headings: HeadingResolver;
   private readonly path = new HeadingPath();
   readonly noteLocations = new Map<string, string>();
-  /** Heading counters per level (1-9), for headings numbered by a list: Word shows "5.1.2". */
-  private readonly counters: number[] = new Array(10).fill(0);
+  private readonly numbers: HeadingNumbers;
   /** Body context: the last unchanged paragraph, and changes waiting for the next one. */
   private lastPlain: string | null = null;
   private waitingAfter: Draft[] = [];
@@ -107,21 +127,11 @@ class Walker {
 
   constructor(headings: HeadingResolver) {
     this.headings = headings;
-  }
-
-  /** The heading's text with the number Word shows, when the number comes from a list. */
-  private headingText(p: Element, level: number): string {
-    const text = afterTextOf(p).trim();
-    if (!this.headings.numbered(p)) return text;
-    this.counters[level] = (this.counters[level] ?? 0) + 1;
-    for (let deeper = level + 1; deeper < this.counters.length; deeper++) this.counters[deeper] = 0;
-    if (MANUAL_NUMBER.test(text)) return text;
-    const number = this.counters.slice(1, level + 1).map((n) => Math.max(n, 1)).join('.');
-    return `${number} ${text}`;
+    this.numbers = new HeadingNumbers(headings);
   }
 
   private isCaption(p: Element): string | null {
-    const text = afterTextOf(p).trim();
+    const text = paragraphText(p).trim();
     if (!text) return null;
     const style = this.headings.styleNameOf(p);
     if (style === 'caption' || style.includes('resim yaz') || CAPTION.test(text)) return CAPTION.test(text) || style === 'caption' ? text : null;
@@ -138,7 +148,7 @@ class Walker {
         seen++;
         const caption = this.isCaption(n);
         if (caption) return caption;
-        if (afterTextOf(n).trim()) return null;
+        if (paragraphText(n).trim()) return null;
       }
       return null;
     };
@@ -209,7 +219,7 @@ class Walker {
       this.paragraphs.push(p);
       seq = this.items.length;
     } else if (state.body && state.cell === null && level === null) {
-      const text = clip(afterTextOf(p));
+      const text = clip(paragraphText(p));
       if (text) {
         // Fill in the context after the changes that waited for an unchanged paragraph.
         for (const waiting of this.waitingAfter) {
@@ -227,7 +237,7 @@ class Walker {
         if (kind && id !== null && !this.noteLocations.has(`${kind}:${id}`)) this.noteLocations.set(`${kind}:${id}`, location);
       }
       if (level !== null) {
-        this.path.push(level, this.headingText(p, level));
+        this.path.push(level, this.numbers.textOf(p, level));
         this.closeContext();
       }
     }
@@ -252,7 +262,7 @@ const allIn = (root: Node): Element[] => {
 
 /** Text boxes (`w:txbxContent`) directly inside the paragraph's content (not in fallbacks,
  * not inside another text box). */
-const textBoxesOf = (p: Element): Element[] => {
+export const textBoxesOf = (p: Element): Element[] => {
   const out: Element[] = [];
   const walk = (node: Node): void => {
     for (let c = node.firstChild; c; c = c.nextSibling) {
@@ -270,7 +280,8 @@ const textBoxesOf = (p: Element): Element[] => {
   return out;
 };
 
-const afterTextOf = (p: Element): string => {
+/** A paragraph's text with its changes accepted (texts in its drawings left out). */
+export const paragraphText = (p: Element): string => {
   let out = '';
   walkParagraph(p, (leaf) => {
     if (leaf.revision.deleted) return;

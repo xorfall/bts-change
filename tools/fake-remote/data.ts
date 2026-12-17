@@ -363,6 +363,7 @@ export const commitsBetween = (repo: FakeRepo, until: string, since: string | nu
 export interface FakePullRequest {
   readonly number: number;
   readonly title: string;
+  readonly description?: string;
   readonly status: 'OPEN' | 'MERGED' | 'DECLINED';
   readonly source: string;
   readonly destination: string;
@@ -377,7 +378,7 @@ export interface FakePullRequest {
 export const PULL_REQUESTS: readonly FakePullRequest[] = [
   { number: 1, title: 'DEMO-2 Create the DEF document', status: 'MERGED', source: 'feature/DEMO-2-def', destination: 'main',
     author: SAM, reviewers: [{ person: ALEX, approved: true }], updated: utc('2026-11-12T15:00:00Z'), commits: [C.c4], issue: 'DEMO-2' },
-  { number: 2, title: 'DEMO-3 Update the GHI guide', status: 'OPEN', source: 'feature/DEMO-3-ghi', destination: 'main',
+  { number: 2, title: 'DEMO-3 Update the GHI guide', description: 'AI-7: the table names every input.\nAI-8: the steps are numbered.', status: 'OPEN', source: 'feature/DEMO-3-ghi', destination: 'main',
     author: ALEX, reviewers: [{ person: SAM, approved: false }], updated: utc('2026-11-13T09:30:00Z'), commits: [C.c7, C.c5], issue: 'DEMO-3' },
 ];
 

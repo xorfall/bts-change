@@ -104,6 +104,32 @@ and no date is written.
   work that added (removed) one in the same section. A drawing has one comment, naming every item in it.
 - Word allows no comment in headers, footers and notes: there only the mark's author names the item.
 
+## Investigating before an export
+
+Optional, in the same dialog: **Investigate** lets a local agent (opencode, run without a window)
+look into the changes the rules cannot settle: those that stay with several items, those marked
+`AI-?`, and those a section or a commit message decided among several items. It can be run as often as you
+like before exporting. Nothing it finds is stored: a new run replaces a document's suggestions,
+closing the app drops them.
+
+- For each document it gets a folder of plain text files: the spreadsheet's items with comments
+  and responses, the work items with description and comments, the commits, the pull requests
+  with their descriptions, every change, and the document's newest text. The folder and the
+  agent's own conversation are deleted afterwards.
+- It may read and search in that folder only. Commands, edits, the web, sub-agents and other
+  folders are denied, whatever opencode's own configuration allows.
+- It answers for 20 changes at a time. An answer that names an item outside the change's
+  candidates is refused and asked for once more.
+- **Review ›** lists the suggestions with the agent's reason. The export takes the ticked ones.
+  At first those are ticked that fill what the rules left open; an answer against a rule, and an
+  unsure one, wait for you. Your own choices on the review item screen are never replaced.
+- Drawings are seen only through the texts in them; a drawing follows its texts.
+
+Settings › Investigation: the program (a name on the PATH or a full path), the model
+(`provider/model`, empty for opencode's default) and the time limit of one batch. The
+document's text goes to that model: choose one that is allowed to read it. Written against
+opencode 1.19.6; **Save and test connections** shows the version found.
+
 ## Reset
 
 **Findings › Reset…** deletes every finding, review item, imported spreadsheet, hand-made link

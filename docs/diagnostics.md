@@ -45,6 +45,7 @@ Components: `app`, `core`, `ipc`, `jobs`, `discover`, `sync`, `documents`, `trac
 | A work item has no documents | `finding:<KEY> order:asc` | `sync.finding.end` counts, `build.none`, `incomplete_commits` |
 | A compare failed | `comp:documents,docx lvl:warn since:1d` | engine, fallback, `E-DOC-*` |
 | An export lacks or mislabels changes | `comp:export,docx since:1h order:asc` | each file's items, untied and other-work counts; commits that could not be compared on their own |
+| An investigation fails or suggests little | `comp:agent since:1h order:asc` | the version found, `opencode.ask` with exit code, tools used, errors and stderr; asked and usable answers, `replyStart` when none was usable |
 | A link is not found in activity | `comp:links since:1h order:asc` | links read, where each led, the code host's answer |
 | Reset fails or leaves files | `comp:core,store,ipc since:1h order:asc` | `data.reset` counts, `clear.file_left` with the file and system code, the database message |
 | Word problems | `event:compare* comp:docx since:1d` | Word's own message in the fields |

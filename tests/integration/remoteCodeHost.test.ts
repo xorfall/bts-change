@@ -148,6 +148,12 @@ describe('BitbucketServer against the fake remote', () => {
     expect(commits[0]?.parents).toEqual([C.c5]);
   });
 
+  it('should read what a pull request says, and an empty description as empty', async () => {
+    // Act / Assert
+    expect(await host.pullRequestText(documents, 2)).toEqual({ title: 'DEMO-3 Update the GHI guide', description: 'AI-7: the table names every input.\nAI-8: the steps are numbered.' });
+    expect((await host.pullRequestText(documents, 1)).description).toBe('');
+  });
+
   it('should read a personal repository when its project key starts with a tilde', async () => {
     // Arrange
     const notes = repoOf(remote, '~ADOE', 'notes');

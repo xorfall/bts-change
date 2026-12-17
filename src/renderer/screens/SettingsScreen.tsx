@@ -163,6 +163,18 @@ export const SettingsScreen = ({ onSaved }: { onSaved: () => void }) => {
           </Field>
         </section>
         <section className="form-section">
+          <h2>Investigation</h2>
+          <Field label="Program" hint="opencode, which looks into changes the rules leave open before an export. A name on the PATH, or the full path.">
+            <input className="input mono" value={draft.investigation.program} onChange={(e) => set('investigation', { program: e.target.value })} spellCheck={false} />
+          </Field>
+          <Field label="Model" hint="provider/model, as `opencode models` lists them. Empty: opencode's own default. It reads the document's text.">
+            <input className="input mono" value={draft.investigation.model} onChange={(e) => set('investigation', { model: e.target.value })} placeholder="opencode's default" spellCheck={false} />
+          </Field>
+          <Field label="Time limit" hint="Minutes for one batch of up to 20 changes.">
+            <input className="input mono" type="number" min={1} max={120} value={Math.round(draft.investigation.timeoutMs / 60_000)} onChange={(e) => set('investigation', { timeoutMs: Number(e.target.value) * 60_000 })} />
+          </Field>
+        </section>
+        <section className="form-section">
           <h2>Network and logs</h2>
           <Field label="Network" hint="System: the operating system's certificates and proxy, as the browser.">
             <Segmented label="Network" value={draft.network.transport} onChange={(v) => set('network', { transport: v })} options={[{ value: 'system', label: 'System' }, { value: 'node', label: 'Built-in TLS' }]} />
@@ -191,6 +203,7 @@ export const SettingsScreen = ({ onSaved }: { onSaved: () => void }) => {
             <Mark kind={report.codeHost.ok ? 'ok' : 'failed'} label={`Code host: ${report.codeHost.ok ? 'reachable' : 'failed'}`} />
             {report.codeHost.error ? <ErrorNotice error={report.codeHost.error} /> : null}
             {report.engines.map((e) => <Mark key={e.name} kind={e.available ? 'ok' : 'none'} label={`${e.name === 'word' ? 'Word' : 'Built-in engine'}: ${e.reason}`} />)}
+            <Mark kind={report.investigator.available ? 'ok' : 'none'} label={`Investigation: ${report.investigator.reason}`} />
           </section>
         ) : null}
         {error ? <ErrorNotice error={error} /> : null}

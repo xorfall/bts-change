@@ -19,5 +19,6 @@ export {
 } from './wordEngine.ts';
 export { DocxTrackedChangeReader, readTrackedChanges, statsOf } from './trackedChanges.ts';
 export { DocxChangeActivityWriter, writeChangeActivity, type ChangeActivityCounts } from './changeActivity.ts';
+export { DocxTextReader, documentText } from './documentText.ts';
 export { makeEmptyBase } from './emptyBase.ts';
 export { loadDocx, DocxPackage, MAX_UNCOMPRESSED_BYTES, type LoadLimits } from './ooxml.ts';

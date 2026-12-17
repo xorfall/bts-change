@@ -55,6 +55,12 @@ export const ASSIGNMENT_WORDS: Record<'only' | 'chosen' | 'section' | 'message' 
   shared: 'not told apart: press the one it belongs to',
 };
 
+/** How sure the investigation's agent was. */
+export const CONFIDENCE_WORDS: Record<'high' | 'medium' | 'low', string> = { high: 'sure', medium: 'likely', low: 'unsure' };
+
+/** Why the rules gave a change its items, when an agent says otherwise. */
+export const RULE_BASIS_WORDS: Record<string, string> = { section: 'by its section', message: 'by the commit message' };
+
 /** How the change of a review item was found. */
 export const BASIS_WORDS: Record<'caption' | 'section' | 'title' | 'none', string> = {
   caption: 'matched by table or figure caption',

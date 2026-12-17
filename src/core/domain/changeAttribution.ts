@@ -62,7 +62,8 @@ const sectionOf = (item: ChangeItem): string => {
 
 const wordsOf = (item: ChangeItem, op: 'insert' | 'delete'): string => squash(item.segments.filter((s) => s.op === op).map((s) => s.text).join(' '));
 
-const isTextless = (item: ChangeItem): boolean => !squash(item.before) && !squash(item.after);
+/** A drawing, a picture or an empty paragraph: nothing to read. */
+export const isTextless = (item: ChangeItem): boolean => !squash(item.before) && !squash(item.after);
 
 /** What a change without text did: which objects came or went, else the kind of change. */
 const deedsOf = (item: ChangeItem): string[] => {

@@ -17,7 +17,7 @@
  * answer (every time). Route names, most specific first:
  *   Jira:      search, issue, comment, changelog, worklog, dev-status, dev-status:<dataType>
  *              (repository | pullrequest | branch), myself, serverInfo, jira (every Jira route)
- *   Bitbucket: bb-commit, bb-changes, bb-raw, bb-commits, bb-pr-commits, bb-properties,
+ *   Bitbucket: bb-commit, bb-changes, bb-raw, bb-commits, bb-pr-commits, bb-pr, bb-properties,
  *              bb-users, bitbucket (every Bitbucket route)
  * The CLI reads the same map from FAKE_REMOTE_FAIL ("dev-status=500,bb-raw=503").
  *
@@ -182,6 +182,7 @@ export const startFakeRemote = async (options: FakeRemoteOptions = {}): Promise<
     if (repoPath === 'commits') return ['bb-commits'];
     if (repoPath.startsWith('raw/')) return ['bb-raw'];
     if (/^pull-requests\/\d+\/commits$/.test(repoPath)) return ['bb-pr-commits'];
+    if (/^pull-requests\/\d+$/.test(repoPath)) return ['bb-pr'];
     return [];
   };
 
@@ -481,10 +482,11 @@ export const startFakeRemote = async (options: FakeRemoteOptions = {}): Promise<
         contentType: isDocx ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'text/plain;charset=UTF-8',
       };
     }
-    if (route === 'bb-pr-commits') {
-      const number = Number(/^pull-requests\/(\d+)\//.exec(rest)?.[1]);
+    if (route === 'bb-pr-commits' || route === 'bb-pr') {
+      const number = Number(/^pull-requests\/(\d+)/.exec(rest)?.[1]);
       const pr = repo === DOCUMENTS_REPO ? PULL_REQUESTS.find((p) => p.number === number) : undefined;
       if (!pr) return bitbucketError(404, `Pull request ${number} does not exist in ${repo.projectKey}/${repo.slug}.`, 'NoSuchPullRequestException');
+      if (route === 'bb-pr') return ok({ id: pr.number, version: 1, title: pr.title, ...(pr.description ? { description: pr.description } : {}), state: pr.status });
       const commits = pr.commits.map((id) => findCommit(repo, id) as FakeCommit);
       return ok(bbPage(commits.map(bbCommitJson), query));
     }

@@ -13,8 +13,10 @@
  */
 
 import { z } from 'zod';
-import type { ConnectionReport, ResetResult, SettingsView } from '../core/application/coreService.ts';
+import type { EngineAvailability } from '../core/application/ports.ts';
+import type { ConnectionReport, InvestigationView, ResetResult, SettingsView } from '../core/application/coreService.ts';
 import type { CandidateResult, NamedResult, UnlinkResult } from '../core/application/commitLinks.ts';
+import type { InvestigatedDocument, Suggestion } from '../core/application/investigateChanges.ts';
 import type { ExportList, ExportResult } from '../core/application/exportActivity.ts';
 import type { ReviewImportSummary, SkippedHit, StoreCounts } from '../core/application/findingStore.ts';
 import type { ReviewImportPreview } from '../core/application/reviewImport.ts';
@@ -101,6 +103,13 @@ export const REQUESTS = {
   /** Asks for the folder (a system dialog), then starts the job; null when cancelled. */
   startExport: z.tuple([z.array(z.string().min(3).max(2000)).min(1).max(500)]),
   exportResult: z.tuple([jobId]),
+  /** Whether the local agent can be used, with the reason. */
+  investigator: z.tuple([]),
+  startInvestigation: z.tuple([z.array(z.string().min(3).max(2000)).min(1).max(500)]),
+  stopInvestigation: z.tuple([]),
+  investigation: z.tuple([]),
+  /** Ticks (true) or unticks suggestions of one document by their numbers. */
+  useSuggestions: z.tuple([z.string().min(3).max(2000), z.array(z.number().int().positive()).min(1).max(20_000), z.boolean()]),
   openExportFolder: z.tuple([jobId]),
   diagnostics: z.tuple([z.string().max(2000)]),
   environment: z.tuple([]),
@@ -152,6 +161,11 @@ export interface Answers {
   exportList: ExportList;
   startExport: JobView | null;
   exportResult: ExportResult | null;
+  investigator: EngineAvailability;
+  startInvestigation: JobView;
+  stopInvestigation: null;
+  investigation: InvestigationView;
+  useSuggestions: InvestigationView;
   openExportFolder: { readonly opened: string };
   diagnostics: QueryResult;
   environment: Record<string, unknown>;
@@ -176,6 +190,7 @@ export interface BtsBridge {
 
 export type { Assignment, ItemRef };
 export type { AiFocus, AiList, AiRow, MatchedChange };
+export type { EngineAvailability, InvestigatedDocument, InvestigationView, Suggestion };
 export type { ExportList, ExportResult, NamedResult, StoreCounts };
 export type { CandidateResult, Citation, ReviewImportPreview, ReviewImportSummary, ReviewList, ReviewRow, SkippedHit };
 export type { Activity, ChangeItem, CommitView, ConnectionReport, DocumentChangeView, ErrorView, FindingDetail, FindingList, FindingRow, JobView, PullRequest, QueryResult, Segment, SettingsView };

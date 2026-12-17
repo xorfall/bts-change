@@ -49,6 +49,8 @@ export interface CodeHost {
   listCommits(repo: RepoRef, options: { path?: string | null; limit: number; notBefore?: string | null; until?: string | null }): Promise<Commit[]>;
   /** Commits of one pull request, newest first. */
   pullRequestCommits(repo: RepoRef, prNumber: number): Promise<Commit[]>;
+  /** What one pull request says about itself, as written (Markdown). */
+  pullRequestText(repo: RepoRef, prNumber: number): Promise<{ readonly title: string; readonly description: string }>;
   /** Server info / who am I; throws on failure. */
   check(): Promise<Record<string, unknown>>;
 }
@@ -75,6 +77,29 @@ export interface RedlineEngine {
 export interface TrackedChangeReader {
   /** Every tracked change in the document as structured items, in document order. */
   read(redlinePath: string): Promise<ChangeItem[]>;
+}
+
+/** The text of a tracked-changes .docx with every change accepted. */
+export interface DocumentTextReader {
+  /** Markdown: headings with their numbers, paragraphs, table rows as "| a | b |". */
+  read(redlinePath: string): Promise<string>;
+}
+
+export interface InvestigatorReply {
+  /** Everything the agent wrote, in order. */
+  readonly text: string;
+  /** The agent's conversation, to go on with it or to have it forgotten. */
+  readonly session: string | null;
+}
+
+/** A local coding agent that reads a prepared folder and answers (infrastructure/agent/). */
+export interface Investigator {
+  availability(): Promise<EngineAvailability>;
+  /** `instructions`: the agent's standing orders. The agent may only read inside `folder`.
+   * Throws E-AGT-001..004; E-AGT-005 when `signal` stopped it. */
+  ask(request: { readonly folder: string; readonly instructions: string; readonly prompt: string; readonly session: string | null; readonly signal: AbortSignal }): Promise<InvestigatorReply>;
+  /** Deletes the agent's own record of a conversation. Never throws: a failure is logged. */
+  forget(folder: string, session: string): Promise<void>;
 }
 
 export interface ChangeActivityResult {

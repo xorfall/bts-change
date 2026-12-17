@@ -7,7 +7,7 @@
  *
  * Adding a failure class: add one entry to `CATALOG`. Keep a code stable forever; change its
  * title or hint freely. Prefixes: TRK issue tracker, HOST code host, DOC documents,
- * CFG configuration, NET network/TLS, IMP imported files, STO storage, APP everything else.
+ * CFG configuration, AGT the local agent, NET network/TLS, IMP imported files, STO storage, APP everything else.
  */
 
 export interface ErrorSpec {
@@ -42,6 +42,11 @@ export const CATALOG = {
   'E-DOC-004': { title: 'No compare engine available', hint: 'Install Word or allow the built-in engine in Settings.' },
   'E-DOC-005': { title: 'Built-in compare failed', hint: 'The built-in engine could not compare these versions; see details.' },
   'E-DOC-006': { title: 'Change activity could not be written', hint: 'The comparison could not be turned into a labelled document; see details.' },
+  'E-AGT-001': { title: 'opencode not found', hint: 'Install opencode, or name its program in Settings › Investigation.' },
+  'E-AGT-002': { title: 'Investigation failed', hint: "opencode stopped with an error; the details hold its message. Try the same model in opencode itself." },
+  'E-AGT-003': { title: 'Investigation timed out', hint: 'The agent did not finish in time; raise the time limit in Settings › Investigation.' },
+  'E-AGT-004': { title: 'The agent gave no usable answer', hint: 'Its reply was not in the asked form, twice; try again or choose another model in Settings › Investigation.' },
+  'E-AGT-005': { title: 'Investigation stopped', hint: 'You stopped it; what was found until then is kept.' },
   'E-IMP-001': { title: 'File is not an Excel workbook', hint: 'Save it as .xlsx (Excel Workbook) and import again; .xls and .csv are not read.' },
   'E-IMP-002': { title: 'No header row found', hint: 'The sheet needs a header row with at least the No and comment columns; see the details for what was found.' },
   'E-IMP-003': { title: 'Spreadsheet could not be read', hint: 'The file is damaged or uses a feature this reader does not know; see details.' },

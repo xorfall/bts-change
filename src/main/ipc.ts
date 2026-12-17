@@ -85,6 +85,14 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
       }
       return folder ? core.startExport(ids, folder) : null;
     },
+    investigator: () => core.investigatorAvailability(),
+    startInvestigation: (ids: string[]) => core.startInvestigation(ids),
+    stopInvestigation: () => {
+      core.stopInvestigation();
+      return null;
+    },
+    investigation: () => core.investigationView(),
+    useSuggestions: (documentId: string, numbers: number[], used: boolean) => core.useSuggestions(documentId, numbers, used),
     exportResult: (id: number) => core.exportResult(id),
     openExportFolder: async (id: number) => {
       const result = core.exportResult(id);

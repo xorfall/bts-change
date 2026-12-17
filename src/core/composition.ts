@@ -23,8 +23,9 @@ import type { SecretStore, Settings } from './application/settings.ts';
 import { AppError } from './errors.ts';
 import { configureLogging, getLogger, LEVELS, type LevelName, type Sink } from './observability/log.ts';
 import { consoleSink, JsonlSink, RingSink, SqliteLogSink } from './observability/sinks.ts';
+import { OpencodeInvestigator } from './infrastructure/agent/opencode.ts';
 import { BitbucketServer } from './infrastructure/codehost/index.ts';
-import { DocxChangeActivityWriter, DocxTrackedChangeReader, makeEmptyBase, OpenXmlRedlineEngine, WordRedlineEngine } from './infrastructure/docx/index.ts';
+import { DocxChangeActivityWriter, DocxTextReader, DocxTrackedChangeReader, makeEmptyBase, OpenXmlRedlineEngine, WordRedlineEngine } from './infrastructure/docx/index.ts';
 import { HttpClient, type HttpAuth } from './infrastructure/http/httpClient.ts';
 import { NodeTransport, type HttpTransport } from './infrastructure/http/transport.ts';
 import { LogDiagnostics } from './infrastructure/logDiagnostics.ts';
@@ -135,6 +136,8 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
     workbooks: { read: async (bytes) => (await readWorkbook(bytes)).sheets.map((s) => ({ name: s.name, hidden: s.hidden, rows: s.rows })) },
     activityWriter: new DocxChangeActivityWriter(),
     exportFolder: new DiskExportFolder(),
+    documentText: new DocxTextReader(),
+    investigator: (current) => new OpencodeInvestigator(current.investigation),
     empty: { emptyOf: (bytes) => makeEmptyBase(bytes) },
     clock: { nowIso: () => new Date().toISOString() },
     diagnostics: new LogDiagnostics(path.join(logsDir, 'logs.sqlite'), logsDir, flushLogs),
@@ -157,6 +160,7 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
     ring,
     flushLogs,
     close: () => {
+      core.stopInvestigation(); // the agent's process must not outlive the app
       flushLogs();
       store.close();
       sqlite.close();

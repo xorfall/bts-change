@@ -11,6 +11,7 @@
  * | changes            | GET .../commits/{id}/changes?start&limit                  | isLastPage / nextPageStart   |
  * | fileAt             | GET .../raw/{path}?at={commit}                            | none; bytes, 404 -> null     |
  * | commitsTouching    | GET .../commits?path&until&since&start&limit              | isLastPage / nextPageStart; capped at 1000 ids |
+ * | pullRequestText    | GET .../pull-requests/{n}                                  | {"title", "description"}   |
  * | pullRequestCommits | GET .../pull-requests/{n}/commits?start&limit             | isLastPage / nextPageStart   |
  * | check              | GET /rest/api/1.0/application-properties, GET /rest/api/1.0/users?limit=1 | none     |
  *
@@ -132,6 +133,17 @@ export class BitbucketServer implements CodeHost {
       const commits = values.map((value, i) => mapCommit(value, repo, this.http.baseUrl, `pull-request commits.values[${i}]`));
       sp.note({ commits: commits.length });
       return commits;
+    });
+  }
+
+  /** `GET .../pull-requests/{n}` {"id", "title", "description", "state", ...}; the server leaves
+   * "description" out when it is empty. */
+  async pullRequestText(repo: RepoRef, prNumber: number): Promise<{ title: string; description: string }> {
+    return log.span('pull_request', { repo: `${repo.projectKey}/${repo.slug}`, pullRequest: prNumber }, async (sp) => {
+      const raw = recordAt(await this.http.getJson(`${repoApiPath(repo)}/pull-requests/${prNumber}`), 'pull-request');
+      const result = { title: textAt(raw.title, 'pull-request.title'), description: typeof raw.description === 'string' ? raw.description : '' };
+      sp.note({ descriptionChars: result.description.length });
+      return result;
     });
   }
 

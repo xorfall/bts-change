@@ -37,6 +37,11 @@ export class ItemIndex {
     return this.byId.has(itemId(ref));
   }
 
+  /** The spreadsheet's row for an item; null when it has none. */
+  item(ref: ItemRef): StoredReviewItem | null {
+    return this.byId.get(itemId(ref)) ?? null;
+  }
+
   /** The document type a file name holds (the longest, when several do). */
   typeOfFile(path: string): string | null {
     const name = fileNameOf(path).toUpperCase();

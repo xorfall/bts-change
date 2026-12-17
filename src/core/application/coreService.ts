@@ -7,10 +7,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, ExportFolder, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
+import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, DocumentTextReader, ExportFolder, Investigator, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
 import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
 import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommits, type CandidateResult, type CandidateSearch, type CommitId, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
+import { InvestigationBoard, investigateChanges, type InvestigatedDocument } from './investigateChanges.ts';
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
@@ -54,6 +55,9 @@ export interface CoreDeps {
   readonly workbooks: WorkbookReader;
   readonly activityWriter: ChangeActivityWriter;
   readonly exportFolder: ExportFolder;
+  readonly documentText: DocumentTextReader;
+  /** The local agent as the settings name it. */
+  readonly investigator: (settings: Settings) => Investigator;
   readonly empty: EmptyDocumentFactory;
   readonly clock: Clock;
   readonly diagnostics: DiagnosticsSource;
@@ -80,6 +84,7 @@ export interface ConnectionReport {
   readonly tracker: CheckResult;
   readonly codeHost: CheckResult;
   readonly engines: readonly (EngineAvailability & { readonly name: string })[];
+  readonly investigator: EngineAvailability;
   readonly ref: string;
 }
 
@@ -106,6 +111,12 @@ export interface ResetResult {
   readonly filesLeft: number;
 }
 
+export interface InvestigationView {
+  readonly documents: readonly InvestigatedDocument[];
+  /** The running investigation's job; null when none runs. */
+  readonly jobId: number | null;
+}
+
 const STAGED_FILE_MS = 30 * 60_000;
 
 export class CoreService {
@@ -114,6 +125,9 @@ export class CoreService {
   private readonly staged = new Map<string, StagedFile>();
   /** Results of this session's exports by job id. */
   private readonly exports = new Map<number, ExportResult>();
+  /** The agent's suggestions, never stored: the app forgets them when it closes. */
+  private readonly investigation = new InvestigationBoard();
+  private investigating: { readonly jobId: number; readonly controller: AbortController } | null = null;
 
   constructor(deps: CoreDeps) {
     this.deps = deps;
@@ -161,8 +175,9 @@ export class CoreService {
       const tracker = await check(() => this.deps.adapters.tracker(settings, this.deps.secrets));
       const codeHost = await check(() => this.deps.adapters.codeHost(settings, this.deps.secrets));
       const engines = await Promise.all(this.deps.engines.map(async (e) => ({ name: e.name, ...(await e.availability()) })));
-      log.info('connections.tested', 'Connection test finished', { tracker: tracker.ok, codeHost: codeHost.ok, engines: engines.map((e) => `${e.name}:${e.available}`) });
-      return { tracker, codeHost, engines, ref: ctx.ref };
+      const investigator = await this.deps.investigator(settings).availability();
+      log.info('connections.tested', 'Connection test finished', { tracker: tracker.ok, codeHost: codeHost.ok, investigator: investigator.reason, engines: engines.map((e) => `${e.name}:${e.available}`) });
+      return { tracker, codeHost, engines, investigator, ref: ctx.ref };
     });
   }
 
@@ -303,7 +318,7 @@ export class CoreService {
     const job = this.jobs.start('export', `Export ${plural(ids.length, 'document')}`, async (ctx) => {
       const settings = await this.deps.settings.load();
       const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
-      const result = await exportActivity({ ...this.documentDeps(codeHost), writer: this.deps.activityWriter, folder: this.deps.exportFolder }, settings, ids, folder, ctx);
+      const result = await exportActivity({ ...this.documentDeps(codeHost), writer: this.deps.activityWriter, folder: this.deps.exportFolder }, settings, ids, folder, ctx, this.investigation.accepted());
       this.exports.set(id, result);
       return `${plural(result.files.filter((f) => f.file).length, 'file')} saved to ${folder}`;
     });
@@ -313,6 +328,44 @@ export class CoreService {
 
   exportResult(jobId: number): ExportResult | null {
     return this.exports.get(jobId) ?? null;
+  }
+
+  /** Asks the local agent whose the changes are that the rules leave open. Can be run again and
+   * again: a document's new suggestions replace its old ones. */
+  startInvestigation(ids: readonly string[]): JobView {
+    const controller = new AbortController();
+    const job = this.jobs.start('investigate', `Investigate ${plural(ids.length, 'document')}`, async (ctx) => {
+      try {
+        const settings = await this.deps.settings.load();
+        const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+        const deps = { ...this.documentDeps(codeHost), investigator: this.deps.investigator(settings), text: this.deps.documentText };
+        return await investigateChanges(deps, settings, ids, this.investigation, ctx, controller.signal);
+      } finally {
+        this.investigating = null;
+      }
+    });
+    this.investigating = { jobId: job.id, controller };
+    return job;
+  }
+
+  /** Ends the running investigation; what it found until now stays. */
+  stopInvestigation(): void {
+    if (!this.investigating) return;
+    log.info('investigate.stop', 'The user stopped the investigation', { job: this.investigating.jobId });
+    this.investigating.controller.abort();
+  }
+
+  investigationView(): InvestigationView {
+    return { documents: this.investigation.view(), jobId: this.investigating?.jobId ?? null };
+  }
+
+  useSuggestions(documentId: string, numbers: readonly number[], used: boolean): InvestigationView {
+    this.investigation.use(documentId, numbers, used);
+    return this.investigationView();
+  }
+
+  async investigatorAvailability(): Promise<EngineAvailability> {
+    return this.deps.investigator(await this.deps.settings.load()).availability();
   }
 
   storeCounts(): StoreCounts {
@@ -331,6 +384,7 @@ export class CoreService {
       const filesLeft = await this.deps.artifacts.clear();
       this.staged.clear();
       this.exports.clear();
+      this.investigation.clear();
       log.warn('data.reset', 'All findings, review items and documents deleted by the user', { ...deleted, filesLeft });
       return { deleted, filesLeft };
     });

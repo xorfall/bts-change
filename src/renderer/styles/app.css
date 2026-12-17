@@ -308,7 +308,17 @@ html[lang] { text-transform: none; }
 .named-context { margin: 0; color: var(--ink-muted); font-style: italic; line-height: 1.5; }
 
 /* Export: the same body while choosing, running and done. */
-.export-body { min-height: 260px; display: flex; flex-direction: column; }
+/* One height for choosing, investigating, reviewing and the result, so the buttons stay put. */
+.ui-modal-body:has(> .export-body) { flex: 0 1 520px; }
+.export-body { flex: 1 0 auto; display: flex; flex-direction: column; }
+.investigate-now { padding-bottom: var(--space-2); border-bottom: 1px solid var(--hairline); }
+.suggestion-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; }
+.suggestion { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.suggestion > input { margin: 2px 0 0; }
+.suggestion-verdict { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.suggestion-verdict .arrow { color: var(--ink-faint); }
+.suggestion-why { overflow-wrap: anywhere; }
+.suggestions .change-group { background: var(--surface-raised); top: -14px; }
 .export-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
 .export-row > input { margin: 2px 0 0; }
 .export-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

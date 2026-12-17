@@ -31,6 +31,8 @@ const seed = {
     tracker: { baseUrl: remote.jiraUrl, authKind: 'bearer' },
     codeHost: { baseUrl: remote.bitbucketUrl, authKind: 'bearer' },
     network: { transport: 'node', caFile: null, verifyTls: true },
+    // A stand-in for opencode (no model); Windows cannot start a script this way.
+    ...(process.platform === 'win32' ? {} : { investigation: { program: path.join(root, 'tools', 'fake-agent', 'opencode.mjs') } }),
     titlePattern: { prefix: 'Sample Review', docTypes: ['ABC', 'DEF', 'GHI'], separator: '//', itemPrefix: 'AI-' },
   },
   secrets: { 'tracker.token': 'demo-token', 'codeHost.token': 'demo-token' },
@@ -43,6 +45,7 @@ const electron = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['elect
   env: {
     ...process.env,
     BTS_CHANGE_DATA: data,
+    FAKE_AGENT_DELAY_MS: process.env.FAKE_AGENT_DELAY_MS ?? '1500',
     BTS_CHANGE_SEED: JSON.stringify(seed),
     ...(screens ? { BTS_CHANGE_SCREENS: path.resolve(root, process.env.SCREENS_DIR ?? 'screens'), BTS_CHANGE_PICK_FILE: sampleFile } : {}),
   },

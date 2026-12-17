@@ -10,6 +10,7 @@
 
 import { useMemo, useState } from 'react';
 import type { Args, ChangeItem, DocumentChangeView, FindingDetail } from '../../../shared/api.ts';
+import { DiffText } from '../../components/DiffText.tsx';
 import { ErrorNotice, WarnNotice } from '../../components/ErrorNotice.tsx';
 import { Mark } from '../../components/Mark.tsx';
 import { Button, Empty, Segmented } from '../../components/ui.tsx';
@@ -154,13 +155,6 @@ const DocumentView = ({ doc, detail, running, onStart, onShowRef }: { doc: Docum
   );
 };
 
-const Inline = ({ item }: { item: ChangeItem }) => (
-  <p className="diff ui-selectable">
-    {item.segments.length ? item.segments.map((s, i) => (s.op === 'insert' ? <ins key={i}>{s.text}</ins> : s.op === 'delete' ? <del key={i}>{s.text}</del> : <span key={i}>{s.text}</span>))
-      : item.kind === 'inserted' ? <ins>{item.after}</ins> : item.kind === 'deleted' ? <del>{item.before}</del> : item.after}
-  </p>
-);
-
 const ChangeRow = ({ item, view }: { item: ChangeItem; view: View }) => {
   const words = CHANGE_KIND_WORDS[item.kind] ?? { mark: 'unknown' as const, label: item.kind };
   return (
@@ -175,7 +169,7 @@ const ChangeRow = ({ item, view }: { item: ChangeItem; view: View }) => {
             <div><p className="diff ui-selectable">{item.segments.filter((s) => s.op !== 'insert').map((s, i) => (s.op === 'delete' ? <del key={i}>{s.text}</del> : <span key={i}>{s.text}</span>))}</p></div>
             <div><p className="diff ui-selectable">{item.segments.filter((s) => s.op !== 'delete').map((s, i) => (s.op === 'insert' ? <ins key={i}>{s.text}</ins> : <span key={i}>{s.text}</span>))}</p></div>
           </div>
-        ) : <Inline item={item} />}
+        ) : <DiffText item={item} />}
         {item.note ? <div className="ui-faint">{item.note}</div> : null}
       </div>
     </div>

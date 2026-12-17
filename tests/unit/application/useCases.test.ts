@@ -71,6 +71,7 @@ const codeHost = (overrides: Partial<CodeHost> = {}): CodeHost => ({
   commitsTouching: async () => [],
   listCommits: async () => [],
   pullRequestCommits: async () => [],
+  pullRequestText: async () => ({ title: '', description: '' }),
   check: async () => ({}),
   ...overrides,
 });
