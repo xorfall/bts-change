@@ -10,7 +10,9 @@
 | Finding › Development | `screens/detail/DevelopmentTab.tsx` | Tables | Which commits and pull requests are linked |
 | Finding › Activity | `screens/detail/ActivityTab.tsx` | Stream | What happened on the item, in order |
 | Review items (start) | `screens/ReviewScreen.tsx`, `AiFocus.tsx`, `ImportDialog.tsx` | AI list + reading column | For one review item: what was asked, and what changed in its section (matched by caption, section number or heading title, or said not found)? |
-| Finding › Find commits | `screens/detail/FindCommits.tsx` | Dialog | Which commits may belong to a finding the tracker links none to? |
+| Finding › Find commits | `screens/detail/FindCommits.tsx` | Dialog, three ways | Which commits belong to a finding the tracker links none to: named in its activity, found on the code host, or pasted? |
+| Review items › Export | `screens/ExportDialog.tsx` | Dialog: choose, running, saved | Which documents go out with each change's item, and what could not be tied to one? |
+| Findings › Reset | `screens/ResetDialog.tsx` | Confirmation | What exactly goes, what stays? |
 | Diagnostics | `screens/DiagnosticsScreen.tsx` | Table explorer, photographable | What went wrong, where, when |
 | Settings | `screens/SettingsScreen.tsx` | Single-column form | How it connects and what it looks for |
 
@@ -32,7 +34,7 @@ browser-back command.
 |---|---|
 | `Mark` | state shape + word: ok, running, warn, failed, unknown, none |
 | `ErrorNotice`, `WarnNotice` | failures (code + ref) and warnings |
-| `Button` | default, primary (one per area), risk, ghost |
+| `Button` | default, primary (one per area), risk, danger (only the final confirm of an irreversible act), ghost |
 | `Tabs` | detail tabs with counts in a fixed slot |
 | `Segmented`, `Toggles` | one-of and several-of choices (no native selects) |
 | `Facts` | label/value pairs; empty values say "Not set" |

@@ -52,12 +52,37 @@ matched, or that nothing did and which changes are nearest.
 
 ## Which commits a work item has
 
-Sync links, deterministically: the commits and pull requests the tracker's development panel
-lists, and the commits named by links to the code host in the item's description, comments and
-work logs (a commit link, or a pull request link's commits; not when the link's line names only
-items of other work items). Each shows who linked it (Tracker, Message, You). Unlinking a
-message link is remembered and the next sync leaves it out.
+Sync links what the tracker's development panel lists, and nothing else. For the rest,
+**Find commits…** on the finding's Development tab has three ways; nothing is linked until you
+press Link, and a link made there stays through every sync until you press Unlink:
 
-When those give nothing, **Find commits…** searches further: branch links and doubtful links of
-the messages, and the code host's recent commits ranked by their reasons. Nothing found there
-is linked until you press Link.
+1. **Look in activity**: links to the code host in the item's description, comments and work
+   logs (a commit, a pull request's commits, a branch's recent commits). A link must start with
+   the code host address in Settings. "Link all" takes the commit and pull request links, not
+   branch links nor links whose line names only items of other work items.
+2. **Search code host**: recent commits ranked by their message, author, time and files.
+3. **Paste a link**: the same links, pasted by you.
+
+After linking, compare the documents again.
+
+## What an exported change activity holds
+
+**Review items › Export…** writes one Word file per document, from the version before the first
+review item's commit to the latest version that holds them all. Every change made by a review
+item is a tracked change whose comment, and whose author, is the item's number; no other name
+and no date is written.
+
+- Whose change it is: every commit in between is compared on its own, and each change is tied to
+  the commits that made it. For a finding of several items, the item whose section (from the
+  spreadsheet) holds the change and the items the commit message names decide; when neither
+  does, all the finding's items are named.
+- Changes made only by other work are in the text without marks; the dialog counts them.
+- A change that could not be tied keeps its mark with `AI-?`.
+- Work on a branch that is in no common version gets a file of its own.
+- Existing files are never overwritten: the new one is named "… (2)".
+- Word allows no comment in headers, footers and notes: there only the mark's author names the item.
+
+## Reset
+
+**Findings › Reset…** deletes every finding, review item, imported spreadsheet, hand-made link
+and stored document version. Settings, access tokens and logs stay.
