@@ -17,7 +17,7 @@ import { ErrorNotice } from '../../components/ErrorNotice.tsx';
 import { Mark } from '../../components/Mark.tsx';
 import { Modal } from '../../components/Modal.tsx';
 import { Button, Segmented } from '../../components/ui.tsx';
-import { call } from '../../lib/api.ts';
+import { call, useCall } from '../../lib/api.ts';
 import { dateTime, firstLine, plural, shortSha } from '../../lib/format.ts';
 
 type Way = 'activity' | 'search' | 'paste';
@@ -55,12 +55,17 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
   const [path, setPath] = useState('');
   const [days, setDays] = useState(30);
   const [text, setText] = useState('');
+  /** null: the pattern in Settings, shown once it is read. */
+  const [pattern, setPattern] = useState<string | null>(null);
+  const [onlyMatching, setOnlyMatching] = useState(false);
+  const settings = useCall('settings', [], []);
+  const shownPattern = pattern ?? settings.data?.settings.titlePattern.commitMessage ?? '';
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set(detail.commits.map((c) => c.id)));
   const [linkError, setLinkError] = useState<ErrorView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   /** The commits the user had linked when the dialog opened, as rows that can be unlinked. */
   const [own] = useState<ReadonlyMap<string, Candidate>>(() => new Map(detail.commits.filter((c) => c.linkedBy === 'manual').map((c) => [
-    c.id, { commit: c, score: c.linkReasons.reduce((n, r) => n + r.points, 0), reasons: c.linkReasons, linkedTo: [], touchesDocument: null },
+    c.id, { commit: c, score: c.linkReasons.reduce((n, r) => n + r.points, 0), reasons: c.linkReasons, linkedTo: [], touchesDocument: null, matchesPattern: false },
   ])));
   const [compareNeeded, setCompareNeeded] = useState(false);
 
@@ -73,6 +78,7 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
   const searchCodeHost = (): Promise<void> => run(setSearch, call('searchCodeHost', key, {
     ...(pathMode === 'none' ? { path: null } : pathMode === 'custom' && path.trim() ? { path: path.trim() } : {}),
     lookBackDays: days,
+    ...(pattern === null ? {} : { message: pattern }),
   }));
   const readPasted = (): Promise<void> => run(setPasted, call('readPastedLinks', key, text));
 
@@ -177,14 +183,19 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
       </>
     ),
     search: (
-      <>
+      <form className="search-form" onSubmit={(e) => { e.preventDefault(); if (!search.busy) void searchCodeHost(); }}>
+        <label className="check search-message" title="<KEY>: an issue key · <ITEMS>: item numbers · *: anything · other text as it is">
+          Message <input className="input mono" value={shownPattern} onChange={(e) => setPattern(e.target.value)} placeholder="Any message" spellCheck={false} />
+        </label>
+        <label className="check"><input type="checkbox" checked={onlyMatching} disabled={!shownPattern.trim()} onChange={(e) => setOnlyMatching(e.target.checked)} /> Only matching</label>
+        <span className="form-break" />
         <Segmented<PathMode> label="Document path" value={pathMode} onChange={setPathMode} options={[
           { value: 'auto', label: 'Documents of this type' }, { value: 'none', label: 'Any file' }, { value: 'custom', label: 'This path' },
         ]} />
         {pathMode === 'custom' ? <input className="input mono path-input" value={path} onChange={(e) => setPath(e.target.value)} placeholder="docs/ABC.docx" spellCheck={false} aria-label="Document path" /> : null}
         <label className="check">Since <input className="input mono days-input" type="number" min={0} max={3650} value={days} onChange={(e) => setDays(Number(e.target.value))} /> days before it was created</label>
-        <span className="toolbar-end"><Button kind="primary" onClick={() => void searchCodeHost()} disabled={search.busy}>{search.busy ? 'Searching…' : 'Search'}</Button></span>
-      </>
+        <span className="toolbar-end"><Button type="submit" kind="primary" disabled={search.busy}>{search.busy ? 'Searching…' : 'Search'}</Button></span>
+      </form>
     ),
     paste: (
       <form className="paste-form" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void readPasted(); }}>
@@ -203,14 +214,21 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
     search: () => {
       const r = search.result;
       if (!r) return <span className="ui-muted">{search.busy ? 'Searching the code host…' : 'Ranks recent commits by what their message, author, time and files say'}</span>;
+      const shown = onlyMatching && r.message ? r.candidates.filter((c) => c.matchesPattern) : r.candidates;
       return (
         <>
+          {r.message ? (
+            <div className="section-head">
+              <h2>{plural(r.matching, 'commit')} match{r.matching === 1 ? 'es' : ''} the message</h2>
+              <span className="section-meta">{onlyMatching ? `${r.candidates.length - r.matching} others hidden` : r.matching ? 'listed first' : `"${r.message}" with an item of ${key}`}</span>
+            </div>
+          ) : null}
           <div className="ui-muted">
             Searched {r.searched.map((s) => `${s.repo}${s.path ? ` · ${s.path}` : ''} (${s.commits})`).join(', ') || 'no repository: none is known until a finding with commits is synced'}
             {r.notBefore ? ` back to ${dateTime(r.notBefore)}` : ''}
           </div>
           {r.searched.filter((s) => s.problem).map((s) => <Mark key={`${s.repo}${s.path}`} kind="failed" label={`${s.repo}: ${s.problem}`} />)}
-          {r.candidates.length ? r.candidates.map(row) : <Mark kind="none" label="No commit gave any reason to propose it. Try Any file or a longer period." />}
+          {shown.length ? shown.map(row) : <Mark kind="none" label="No commit gave any reason to propose it. Try Any file or a longer period." />}
         </>
       );
     },

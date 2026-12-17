@@ -32,7 +32,7 @@ interface Props {
   onShowRef: (ref: string) => void;
 }
 
-const STATE_ORDER: readonly AiRow['state'][] = ['here', 'elsewhere', 'nocommit', 'notcompared', 'failed', 'nofinding', 'notype'];
+const STATE_ORDER: readonly AiRow['state'][] = ['here', 'chosen', 'elsewhere', 'nocommit', 'notcompared', 'failed', 'nofinding', 'notype'];
 
 export const ReviewScreen = ({ nav, jobs, revision, onChanged, onOpenFinding, onShowRef }: Props) => {
   const list = useCall('aiList', [], [revision]);

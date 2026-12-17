@@ -12,23 +12,26 @@
  *      comparison is used as it is.
  *   3. Whose change. Every commit in between is compared on its own with the built-in engine
  *      (parent -> commit), and each change is tied to the commits that made it
- *      (domain/changeAttribution.ts). The commit's findings give the item numbers. A finding of
- *      several items gives those whose section holds the change and those the commit's message
- *      names: both when they agree, else the section's, else the message's, else all its items.
+ *      (domain/changeAttribution.ts). The items of all the findings a commit is linked to are
+ *      its candidates; the user's choice, the items' sections and the commit's message decide
+ *      among them (domain/itemAssignment.ts, the rule of the review item screen too).
  *   4. Write. Changes made only by other work are accepted into the text without marks; a change
  *      that cannot be tied to an item keeps its mark with "<prefix>?" and is counted.
  *
- * Documents of a finding: those whose file name holds its document type; when none does, all.
+ * Every compared document of a finding counts, also one of another type than the finding's: the
+ * same problem may have been solved there. An item number that means another item in that
+ * document is written with its type ("ABC AI-63").
  */
 
-import { matchChanges, parseSectionRef } from '../domain/aiMatch.ts';
-import { attributeChanges, type ChangeStep } from '../domain/changeAttribution.ts';
+import { attributeChanges, type Attribution, type ChangeStep } from '../domain/changeAttribution.ts';
+import { assignItems, changeKey, itemId, uniqueItems, type ItemRef } from '../domain/itemAssignment.ts';
 import { itemsIn } from '../domain/messageLinks.ts';
 import { repoKey, type ChangeItem, type Commit, type RepoRef } from '../domain/models.ts';
 import { AppError, asAppError, type ErrorView } from '../errors.ts';
 import { currentRef, getLogger } from '../observability/log.ts';
 import { writeRedline, type DocumentDeps } from './buildDocumentChanges.ts';
-import type { FindingFacts, FindingStore, StoredReviewItem } from './findingStore.ts';
+import type { FindingFacts, FindingStore } from './findingStore.ts';
+import { fileNameOf, ItemIndex } from './itemIndex.ts';
 import type { JobContext } from './jobs.ts';
 import type { ChangeActivityWriter, ExportFolder, RedlineEngine } from './ports.ts';
 import type { Settings } from './settings.ts';
@@ -38,6 +41,8 @@ const log = getLogger('export');
 /** Commits by other work compared per document; more only leaves changes untied ("?"). */
 const MAX_OTHER_COMMITS = 60;
 const STEP_ENGINE = 'openxml';
+/** Stands in for a commit id where a finding's versions were chosen by hand. */
+const RANGE = 'range:';
 const FILE_WORDS = 'change activity';
 
 export interface ExportDeps extends DocumentDeps {
@@ -100,18 +105,13 @@ interface Group {
   readonly sources: readonly Source[];
 }
 
-const nameOf = (path: string): string => path.split('/').pop() ?? path;
 const unique = <T>(values: readonly T[]): T[] => [...new Set(values)];
 const numbers = (values: readonly number[]): number[] => unique(values).sort((a, b) => a - b);
 
 // ------------------------------------------------------------------ what can be exported
 
-const documentsOf = (store: FindingStore, finding: FindingFacts): DocumentChangeView[] => {
-  const all = store.findingDetail(finding.key)?.documents ?? [];
-  const type = finding.docType?.toUpperCase();
-  const ofType = type ? all.filter((d) => nameOf(d.path).toUpperCase().includes(type)) : [];
-  return (ofType.length ? ofType : [...all]).filter((d) => d.status === 'ready');
-};
+const documentsOf = (store: FindingStore, finding: FindingFacts): DocumentChangeView[] =>
+  (store.findingDetail(finding.key)?.documents ?? []).filter((d) => d.status === 'ready');
 
 const groupsOf = (store: FindingStore, findings: readonly FindingFacts[]): Group[] => {
   const sources = findings.flatMap((finding) => documentsOf(store, finding).map((record): Source => ({ finding, record })));
@@ -149,7 +149,7 @@ export const exportList = (store: FindingStore): ExportList => {
   const listed = new Set(groups.flatMap((g) => g.sources.map((s) => s.finding.key)));
   return {
     documents: groups.map((g) => ({
-      id: g.id, name: nameOf(g.path), path: g.path, repoKey: g.repoKey,
+      id: g.id, name: fileNameOf(g.path), path: g.path, repoKey: g.repoKey,
       items: numbers(g.sources.flatMap((s) => s.finding.items)),
       findings: unique(g.sources.map((s) => s.finding.key)),
       stale: unique(g.sources.filter((s) => isStale(store, s)).map((s) => s.finding.key)),
@@ -186,16 +186,16 @@ class DocumentExport {
   /** The exported findings of this document by key. */
   private readonly findings: ReadonlyMap<string, FindingFacts>;
   private readonly owners: ReadonlyMap<string, readonly string[]>;
-  private readonly reviewItems: readonly StoredReviewItem[];
+  private readonly index: ItemIndex;
   /** Every path the document had. */
   private readonly paths: ReadonlySet<string>;
   private readonly steps = new Map<string, ChangeStep | null>();
 
-  constructor(deps: ExportDeps, settings: Settings, group: Group, reviewItems: readonly StoredReviewItem[]) {
+  constructor(deps: ExportDeps, settings: Settings, group: Group, index: ItemIndex) {
     this.deps = deps;
     this.settings = settings;
     this.group = group;
-    this.reviewItems = reviewItems;
+    this.index = index;
     this.findings = new Map(group.sources.map((s) => [s.finding.key, s.finding]));
     this.paths = new Set(group.sources.flatMap((s) => [s.record.path, ...(s.record.basePath ? [s.record.basePath] : [])]));
     this.owners = deps.store.linkedCommitOwners();
@@ -309,20 +309,62 @@ class DocumentExport {
     return step;
   }
 
+  /** For every change the items it belongs to; null: other work's; empty: not known. */
+  private itemsPerChange(changes: readonly ChangeItem[], attributions: readonly Attribution[], sources: readonly Source[]): (readonly ItemRef[] | null)[] {
+    const choices = sources.map((s) => ({ key: s.finding.key, perChange: this.chosenItems(changes, s) }));
+    const sections = new Map<string, ReadonlySet<ChangeItem>>();
+    const inSection = (ref: ItemRef, change: ChangeItem): boolean => {
+      let hits = sections.get(itemId(ref));
+      if (!hits) {
+        const own = sources.some((s) => this.index.isDocumentOf(ref.docType, this.group.path, this.pathsOf(s.finding.key)));
+        hits = new Set(own ? this.index.inSection(ref, changes).items : []);
+        sections.set(itemId(ref), hits);
+      }
+      return hits.has(change);
+    };
+    return changes.map((change, i) => {
+      const attribution = attributions[i] as Attribution;
+      if (attribution.by === 'other') return null;
+      if (attribution.by === 'unknown') return [];
+      return uniqueItems(attribution.commits.flatMap((commit) => {
+        const owners = commit.startsWith(RANGE) ? [commit.slice(RANGE.length)] : this.findingsOf(commit);
+        const chosen = owners.map((key) => choices.find((c) => c.key === key)?.perChange[i]);
+        const candidates = (keys: readonly string[]): ItemRef[] => uniqueItems(keys.flatMap((key) => this.index.itemsOf(this.findings.get(key) as FindingFacts)));
+        const evidence = { inSection: (ref: ItemRef) => inSection(ref, change), named: this.namedIn(commit) };
+        const open = owners.filter((_, n) => !chosen[n]);
+        return [...chosen.flatMap((c) => c ?? []), ...assignItems(candidates(open), evidence).items];
+      }));
+    });
+  }
+
+  /** The items the user chose for the finding's own changes, carried over to the changes of the
+   * joined comparison they are part of. */
+  private chosenItems(changes: readonly ChangeItem[], { finding, record }: Source): (readonly ItemRef[] | undefined)[] {
+    const choices = new Map(this.deps.store.changeAssignments(finding.key).filter((a) => a.repoKey === record.repoKey && a.path === record.path).map((a) => [a.changeKey, a.items]));
+    const decided = record.items.filter((item) => choices.has(changeKey(item)));
+    if (!decided.length) return changes.map(() => undefined);
+    const items = this.index.itemsOf(finding);
+    const found = attributeChanges(changes, decided.map((item, n) => ({ commit: String(n), findings: [finding.key], items: [item] })));
+    return found.map((a) => (a.by === 'findings'
+      ? items.filter((ref) => a.commits.some((n) => choices.get(changeKey(decided[Number(n)] as ChangeItem))?.includes(ref.itemNo)))
+      : undefined));
+  }
+
+  private pathsOf(findingKey: string): string[] {
+    return (this.deps.store.findingDetail(findingKey)?.documents ?? []).map((d) => d.path);
+  }
+
+  /** "AI-63", or "ABC AI-63" where the number alone could be read as another item. */
+  private nameOf(ref: ItemRef, among: readonly ItemRef[]): string {
+    const type = this.index.typeOfFile(this.group.path);
+    const other = type !== null && type !== ref.docType.toUpperCase() && this.index.known({ docType: type, itemNo: ref.itemNo });
+    const twice = among.some((o) => o.itemNo === ref.itemNo && itemId(o) !== itemId(ref));
+    return `${other || twice ? `${ref.docType} ` : ''}${this.settings.titlePattern.itemPrefix}${ref.itemNo}`;
+  }
+
   /** The item numbers a commit's message names. */
   private namedIn(commitId: string): readonly number[] {
     return itemsIn(this.commits.get(commitId)?.message ?? '', this.settings.titlePattern.itemPrefix);
-  }
-
-  /** The item numbers of one finding a change belongs to. */
-  private itemsOf(key: string, change: ChangeItem, commits: readonly string[]): readonly number[] {
-    const finding = this.findings.get(key);
-    if (!finding || finding.items.length < 2) return finding?.items ?? [];
-    const inSection = finding.items.filter((n) => this.reviewItems.some((r) =>
-      r.itemNo === n && r.docType === finding.docType && matchChanges(parseSectionRef(r.section), [{ location: change.location, caption: change.caption ?? null }]).items.length > 0));
-    const inMessage = commits.filter((id) => this.findingsOf(id).includes(key)).flatMap((id) => this.namedIn(id)).filter((n) => finding.items.includes(n));
-    const both = inSection.filter((n) => inMessage.includes(n));
-    return [both, inSection, inMessage].find((list) => list.length) ?? finding.items;
   }
 
   async write(plan: Plan, folder: string, fileName: string): Promise<ExportFile> {
@@ -355,7 +397,7 @@ class DocumentExport {
       const steps: ChangeStep[] = [];
       const engine = this.deps.engines.find((e) => e.name === STEP_ENGINE);
       if (!single && engine) {
-        for (const s of plan.sources) if (!s.record.linkedCommits.length) steps.push({ commit: '', findings: [s.finding.key], items: s.record.items });
+        for (const s of plan.sources) if (!s.record.linkedCommits.length) steps.push({ commit: `${RANGE}${s.finding.key}`, findings: [s.finding.key], items: s.record.items });
         const others = plan.others.slice(0, MAX_OTHER_COMMITS);
         if (others.length < plan.others.length) notes.push(`${plan.others.length - others.length} more commits by other work were not looked into.`);
         for (const id of [...linked, ...others]) {
@@ -369,18 +411,18 @@ class DocumentExport {
           }
         }
       }
-      const attributions = single ? changes.map(() => ({ by: 'findings' as const, findings: keys, commits: linked })) : attributeChanges(changes, steps);
+      const attributions = single ? changes.map(() => ({ by: 'findings' as const, findings: keys, commits: linked.length ? linked : [`${RANGE}${keys[0]}`] })) : attributeChanges(changes, steps);
 
       // 3. Labels.
+      const given = this.itemsPerChange(changes, attributions, plan.sources);
       const labels = new Map<number, string | null>();
       const named = new Set<number>();
       let untied = 0;
       changes.forEach((change, i) => {
-        const attribution = attributions[i]!;
-        const items = attribution.by === 'findings' ? numbers(attribution.findings.flatMap((k) => this.itemsOf(k, change, attribution.commits))) : [];
-        for (const n of items) named.add(n);
-        if (attribution.by === 'other') labels.set(change.seq, null);
-        else if (items.length) labels.set(change.seq, items.map((n) => `${itemPrefix}${n}`).join(', '));
+        const items = given[i] ?? null;
+        for (const ref of items ?? []) named.add(ref.itemNo);
+        if (items === null) labels.set(change.seq, null);
+        else if (items.length) labels.set(change.seq, items.map((ref) => this.nameOf(ref, items)).join(', '));
         else {
           untied++;
           labels.set(change.seq, `${itemPrefix}?`);
@@ -392,7 +434,7 @@ class DocumentExport {
       const written = await this.deps.writer.write(redlinePath, outPath, labels);
       const file = await this.deps.folder.save(folder, fileName, outPath);
       const result: ExportFile = {
-        documentId: this.group.id, name: nameOf(this.group.path), file, error: null, findings: keys, items: numbers([...named]),
+        documentId: this.group.id, name: fileNameOf(this.group.path), file, error: null, findings: keys, items: numbers([...named]),
         without: numbers(plan.sources.flatMap((s) => s.finding.items)).filter((n) => !named.has(n)),
         changes: changes.length - written.accepted, comments: written.comments, untied, otherWork: written.accepted, note: notes.join(' ') || null,
       };
@@ -407,24 +449,24 @@ class DocumentExport {
 // ------------------------------------------------------------------ the use case
 
 const failedFile = (group: Group, error: unknown): ExportFile => ({
-  documentId: group.id, name: nameOf(group.path), file: null, error: asAppError(error).view(currentRef()), findings: unique(group.sources.map((s) => s.finding.key)),
+  documentId: group.id, name: fileNameOf(group.path), file: null, error: asAppError(error).view(currentRef()), findings: unique(group.sources.map((s) => s.finding.key)),
   items: [], without: [], changes: 0, comments: 0, untied: 0, otherWork: 0, note: null,
 });
 
 export const exportActivity = (deps: ExportDeps, settings: Settings, ids: readonly string[], folder: string, ctx: JobContext): Promise<ExportResult> =>
   log.span('export', { documents: ids.length }, async (sp) => {
     const groups = groupsOf(deps.store, withItems(deps.store)).filter((g) => ids.includes(g.id));
-    const reviewItems = deps.store.currentReviewItems();
+    const index = new ItemIndex(deps.store);
     ctx.step('Exporting', groups.length);
     const files: ExportFile[] = [];
     for (const group of groups) {
-      const name = nameOf(group.path);
+      const name = fileNameOf(group.path);
       const stem = name.replace(/\.docx$/i, '');
       try {
-        const work = new DocumentExport(deps, settings, group, reviewItems);
+        const work = new DocumentExport(deps, settings, group, index);
         const plans = await work.plans();
-        for (const [index, plan] of plans.entries()) {
-          const own = index === 0 ? '' : ` - ${plan.sources.map((s) => s.finding.key).join(', ')}`;
+        for (const [n, plan] of plans.entries()) {
+          const own = n === 0 ? '' : ` - ${plan.sources.map((s) => s.finding.key).join(', ')}`;
           files.push(await work.write(plan, folder, `${stem} - ${FILE_WORDS}${own}.docx`));
         }
       } catch (error) {

@@ -138,6 +138,9 @@ export const SettingsScreen = ({ onSaved }: { onSaved: () => void }) => {
           </Field>
           <Field label="Separator"><input className="input mono" value={draft.titlePattern.separator} onChange={(e) => set('titlePattern', { separator: e.target.value })} /></Field>
           <Field label="Item prefix"><input className="input mono" value={draft.titlePattern.itemPrefix} onChange={(e) => set('titlePattern', { itemPrefix: e.target.value })} /></Field>
+          <Field label="Commit message" hint="Find commits puts matching messages first. <KEY>: an issue key, <ITEMS>: item numbers, *: anything.">
+            <input className="input mono" value={draft.titlePattern.commitMessage} onChange={(e) => set('titlePattern', { commitMessage: e.target.value })} />
+          </Field>
           <Field label="Try a title">
             <input className="input" value={sample} onChange={(e) => setSample(e.target.value)} placeholder="Paste a finding title" />
             {tested === null ? <Mark kind="none" label="Not a finding of this pattern" /> : tested ? <Mark kind={tested.note ? 'warn' : 'ok'} label={`${tested.docType} · items ${tested.items.join(', ') || 'none'}${tested.note ? ` · ${tested.note}` : ''}`} /> : null}

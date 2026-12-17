@@ -22,6 +22,7 @@ import type { Citation, ReviewList, ReviewRow } from '../core/application/review
 import type { AiFocus, AiList, AiRow, MatchedChange } from '../core/application/aiView.ts';
 import type { JobView } from '../core/application/jobs.ts';
 import type { CommitView, DocumentChangeView, FindingDetail, FindingList, FindingRow } from '../core/application/views.ts';
+import type { Assignment, ItemRef } from '../core/domain/itemAssignment.ts';
 import type { Activity, ChangeItem, PullRequest, Segment } from '../core/domain/models.ts';
 import type { ErrorView } from '../core/errors.ts';
 import type { QueryResult } from '../core/observability/query.ts';
@@ -76,6 +77,10 @@ export const REQUESTS = {
   reviewList: z.tuple([]),
   aiList: z.tuple([]),
   aiFocus: z.tuple([z.string().max(50), z.number().int().min(0).max(1_000_000)]),
+  /** A change of a compared document (its id and the change's seq), the findings whose comparison
+   * holds it, and the items it belongs to (null: forget the choice). */
+  assignChange: z.tuple([z.number().int().positive(), z.number().int().positive(), z.array(issueKey).min(1).max(50),
+    z.array(z.object({ docType: z.string().max(50), itemNo: z.number().int().min(0).max(1_000_000) }).strict()).max(200).nullable()]),
   pickReviewFile: z.tuple([]),
   previewReviewImport: z.tuple([z.string().uuid(), importOptions]),
   importReview: z.tuple([z.string().uuid(), importOptions]),
@@ -85,6 +90,7 @@ export const REQUESTS = {
     repos: z.array(z.string().max(200)).max(100).optional(),
     path: z.string().max(1000).nullable().optional(),
     lookBackDays: z.number().int().min(0).max(3650).optional(),
+    message: z.string().max(200).optional(),
   }).strict()]),
   linkCommit: z.tuple([issueKey, repoRef, z.string().regex(/^[0-9a-f]{7,64}$/i), z.number().int().nullable(), z.array(reason).max(50)]),
   /** The commits, and whether to compare again at once when that is needed. */
@@ -132,6 +138,7 @@ export interface Answers {
   reviewList: ReviewList;
   aiList: AiList;
   aiFocus: AiFocus;
+  assignChange: null;
   pickReviewFile: { readonly token: string; readonly fileName: string } | null;
   previewReviewImport: ReviewImportPreview;
   importReview: ReviewImportSummary;
@@ -167,6 +174,7 @@ export interface BtsBridge {
   readonly platform: string;
 }
 
+export type { Assignment, ItemRef };
 export type { AiFocus, AiList, AiRow, MatchedChange };
 export type { ExportList, ExportResult, NamedResult, StoreCounts };
 export type { CandidateResult, Citation, ReviewImportPreview, ReviewImportSummary, ReviewList, ReviewRow, SkippedHit };

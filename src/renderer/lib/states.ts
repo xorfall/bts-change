@@ -27,8 +27,9 @@ export const CHANGE_KIND_WORDS: Record<string, { mark: MarkKind; label: string }
 };
 
 /** Every review item state: its mark, its words in the list and in filters. */
-export const AI_STATE_WORDS: Record<'here' | 'elsewhere' | 'nocommit' | 'notcompared' | 'failed' | 'nofinding' | 'notype', { mark: MarkKind; label: string; short: string }> = {
+export const AI_STATE_WORDS: Record<'here' | 'chosen' | 'elsewhere' | 'nocommit' | 'notcompared' | 'failed' | 'nofinding' | 'notype', { mark: MarkKind; label: string; short: string }> = {
   here: { mark: 'ok', label: 'Changed in its section', short: 'Changed' },
+  chosen: { mark: 'ok', label: 'Change chosen by you', short: 'Chosen' },
   elsewhere: { mark: 'warn', label: 'Changed elsewhere only', short: 'Elsewhere' },
   nocommit: { mark: 'warn', label: 'Finding has no commit', short: 'No commit' },
   notcompared: { mark: 'unknown', label: 'Not compared yet', short: 'Not compared' },
@@ -43,6 +44,15 @@ export const EXPORT_WAITING_WORDS: Record<'notsynced' | 'nocommit' | 'notcompare
   nocommit: { mark: 'none', label: 'No commits' },
   notcompared: { mark: 'none', label: 'No compared document' },
   failed: { mark: 'failed', label: 'Compare failed' },
+};
+
+/** Why a change was given to its review items, when its finding cites several. */
+export const ASSIGNMENT_WORDS: Record<'only' | 'chosen' | 'section' | 'message' | 'shared', string> = {
+  only: '',
+  chosen: 'chosen by you',
+  section: 'by its section',
+  message: 'by the commit message',
+  shared: 'not told apart: press the one it belongs to',
 };
 
 /** How the change of a review item was found. */

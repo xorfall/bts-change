@@ -25,7 +25,7 @@ import {
 } from '../../domain/models.ts';
 import { acceptsDocument, type DocumentFilter } from '../../domain/ranges.ts';
 import type {
-  DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem, StoreCounts,
+  ChangeAssignment, DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem, StoreCounts,
 } from '../../application/findingStore.ts';
 import type { CandidateReason } from '../../domain/commitCandidates.ts';
 import { documentKeyOf, type ReviewPart } from '../../domain/reviewItems.ts';
@@ -43,7 +43,7 @@ const UNKNOWN_TYPE = '?';
 
 /** Every table `clearAll` empties: all of them (settings and logs live elsewhere). */
 const WORK_TABLES = [
-  'change_item', 'document_change', 'finding_commit', 'finding_pull_request', 'manual_link', 'activity', 'commit_', 'pull_request', 'repo',
+  'change_assignment', 'change_item', 'document_change', 'finding_commit', 'finding_pull_request', 'manual_link', 'activity', 'commit_', 'pull_request', 'repo',
   'finding', 'discovery', 'review_item', 'review_import',
 ] as const;
 
@@ -550,6 +550,23 @@ export class SqliteFindingStore implements FindingStore {
       if (Number(removed.changes)) this.db.prepare('UPDATE finding SET last_error=NULL WHERE key=?').run(key);
       return Number(removed.changes);
     });
+  }
+
+  saveChangeAssignment(a: Omit<ChangeAssignment, 'items'> & { readonly items: readonly number[] | null }, at: string): void {
+    this.tx(() => {
+      if (a.items === null) this.db.prepare('DELETE FROM change_assignment WHERE finding_key=? AND repo_key=? AND path=? AND change_key=?').run(a.findingKey, a.repoKey, a.path, a.changeKey);
+      else {
+        this.db.prepare(`INSERT INTO change_assignment(finding_key, repo_key, path, change_key, items, at) VALUES (?,?,?,?,?,?)
+          ON CONFLICT(finding_key, repo_key, path, change_key) DO UPDATE SET items=excluded.items, at=excluded.at`)
+          .run(a.findingKey, a.repoKey, a.path, a.changeKey, json(a.items), at);
+      }
+    });
+  }
+
+  changeAssignments(key: string): ChangeAssignment[] {
+    return this.read(() => (this.db.prepare('SELECT * FROM change_assignment WHERE finding_key=?').all(key) as Row[]).map((r) => ({
+      findingKey: String(r.finding_key), repoKey: String(r.repo_key), path: String(r.path), changeKey: String(r.change_key), items: parse<number[]>(r.items, []),
+    })));
   }
 
   manualLinks(key: string): ManualLink[] {

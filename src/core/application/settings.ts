@@ -9,6 +9,7 @@
  */
 
 import { z } from 'zod';
+import { DEFAULT_MESSAGE_PATTERN } from '../domain/messagePattern.ts';
 
 const url = z.string().trim().refine((v) => v === '' || /^https?:\/\/[^\s]+$/i.test(v), 'must start with http:// or https://');
 
@@ -43,7 +44,9 @@ export const settingsSchema = z.object({
     docTypes: z.array(z.string().trim().min(1)).default([]),
     separator: z.string().min(1).default('//'),
     itemPrefix: z.string().default('AI-'),
-  }).default({ prefix: '', docTypes: [], separator: '//', itemPrefix: 'AI-' }),
+    /** How the team writes commit messages (domain/messagePattern.ts); empty: no pattern. */
+    commitMessage: z.string().trim().max(200).default(DEFAULT_MESSAGE_PATTERN),
+  }).default({ prefix: '', docTypes: [], separator: '//', itemPrefix: 'AI-', commitMessage: DEFAULT_MESSAGE_PATTERN }),
   documents: z.object({
     include: z.array(z.string().min(1)).min(1).default(['*.docx']),
     exclude: z.array(z.string()).default(['~$*']),

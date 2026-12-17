@@ -57,6 +57,8 @@ const STEPS: readonly Step[] = [
   { name: 'review-chosen', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => { document.querySelector('.ai-body td.choose input').click(); document.querySelector('.ai-body').scrollTop = 99999; }, 300)`, waitMs: 800 },
   { name: 'review-unlinked', script: `${click('.ai-body .ui-btn-risk')}; setTimeout(() => { document.querySelector('.ai-body').scrollTop = 99999; }, 900)`, waitMs: 1400 },
   { name: 'review-elsewhere', script: click('.ai-row', '5.6'), waitMs: 900 },
+  { name: 'review-open-changes', script: `document.querySelector('.ai-body .disclosure')?.scrollIntoView()`, waitMs: 400 },
+  { name: 'review-chosen-item', script: click('.belongs .segment', 'AI-9'), waitMs: 900 },
   { name: 'review-to-finding', script: `${click('.ai-row', '2.1 Inputs')}; setTimeout(() => ${click('.ui-btn', 'Open finding')}, 700)`, waitMs: 1600 },
   { name: 'back-to-review', script: click('.back-btn'), waitMs: 900 },
   { name: 'export-choose', script: click('.ui-btn', 'Export…'), waitMs: 700 },

@@ -313,13 +313,36 @@ export interface ItemCover<F extends MatchableFinding> {
   readonly findings: readonly F[];
 }
 
+interface ItemKey {
+  readonly docType: string;
+  readonly itemNo: number;
+}
+
+/**
+ * The document type of the item a cited number means. Normally the finding's own type. When the
+ * spreadsheet has no such number under that type but exactly one other type has it, that one: a
+ * finding opened for another document may answer the same item there.
+ */
+export const citationResolver = (items: readonly ItemKey[]): ((docType: string, itemNo: number) => string) => {
+  const types = new Map<number, string[]>();
+  for (const item of items) {
+    const known = types.get(item.itemNo) ?? [];
+    if (item.docType && !known.some((t) => t.toUpperCase() === item.docType.toUpperCase())) types.set(item.itemNo, [...known, item.docType]);
+  }
+  return (docType, itemNo) => {
+    const known = types.get(itemNo) ?? [];
+    return known.some((t) => t.toUpperCase() === docType.toUpperCase()) || known.length !== 1 ? docType : known[0] as string;
+  };
+};
+
 /** Which findings cover each (document type, item number). */
-export const coverItems = <F extends MatchableFinding>(items: readonly { readonly docType: string; readonly itemNo: number }[], findings: readonly F[]): ItemCover<F>[] => {
+export const coverItems = <F extends MatchableFinding>(items: readonly ItemKey[], findings: readonly F[]): ItemCover<F>[] => {
+  const typeOf = citationResolver(items);
   const index = new Map<string, F[]>();
   for (const finding of findings) {
     if (!finding.docType) continue;
     for (const no of finding.items) {
-      const key = `${finding.docType.toUpperCase()}#${no}`;
+      const key = `${typeOf(finding.docType, no).toUpperCase()}#${no}`;
       index.set(key, [...(index.get(key) ?? []), finding]);
     }
   }
@@ -331,16 +354,14 @@ export const coverItems = <F extends MatchableFinding>(items: readonly { readonl
 
 /** Findings that cite item numbers no import of their document type has. Only for document
  * types that have an import (without one, nothing can be said). */
-export const findingsCitingMissingItems = <F extends MatchableFinding>(findings: readonly F[], items: readonly { readonly docType: string; readonly itemNo: number }[]): { finding: F; missing: number[] }[] => {
-  const known = new Map<string, Set<number>>();
-  for (const item of items) {
-    const type = item.docType.toUpperCase();
-    known.set(type, (known.get(type) ?? new Set()).add(item.itemNo));
-  }
+export const findingsCitingMissingItems = <F extends MatchableFinding>(findings: readonly F[], items: readonly ItemKey[]): { finding: F; missing: number[] }[] => {
+  const typeOf = citationResolver(items);
+  const known = new Set(items.map((i) => `${i.docType.toUpperCase()}#${i.itemNo}`));
+  const types = new Set(items.map((i) => i.docType.toUpperCase()));
   return findings.flatMap((finding) => {
-    const set = finding.docType ? known.get(finding.docType.toUpperCase()) : undefined;
-    if (!set) return [];
-    const missing = finding.items.filter((n) => !set.has(n));
+    const type = finding.docType;
+    if (!type || !types.has(type.toUpperCase())) return [];
+    const missing = finding.items.filter((n) => !known.has(`${typeOf(type, n).toUpperCase()}#${n}`));
     return missing.length ? [{ finding, missing }] : [];
   });
 };

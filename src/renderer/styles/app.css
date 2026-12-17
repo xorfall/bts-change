@@ -298,7 +298,10 @@ html[lang] { text-transform: none; }
 .ai-band .link-btn, .doc-page > .link-btn { align-self: flex-start; text-align: left; }
 
 /* Find commits: one control row for the three ways, then the links with their commits. */
-.find-controls { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-height: 30px; }
+.find-controls { flex: none; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-height: 30px; }
+.search-form { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.search-message { flex: 1 1 320px; }
+.form-break { flex-basis: 100%; }
 .paste-form { display: flex; gap: var(--space-2); flex: 1 1 auto; min-width: 0; }
 .named-link { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--hairline); }
 .named-head { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; font-size: 12px; }
@@ -317,3 +320,9 @@ input[type="checkbox"] { accent-color: var(--ink); }
 /* The checkbox column of commits the user may unlink. */
 .grid-table td.choose { padding-right: 0; }
 .grid-table td.choose input { display: block; margin: 0; }
+
+/* Which review items a change belongs to, under the change. */
+.belongs { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: 4px; font-size: 11.5px; }
+/* On the disclosure's own ground the group needs an edge. */
+.belongs .segmented { border: 1px solid var(--hairline-strong); }
+.open-changes { display: flex; flex-direction: column; gap: var(--space-3); }

@@ -41,6 +41,10 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
     reviewList: () => core.reviewList(),
     aiList: () => core.aiList(),
     aiFocus: (docType: string, itemNo: number) => core.aiFocus(docType, itemNo),
+    assignChange: async (documentId: number, seq: number, findingKeys: string[], items: never) => {
+      await core.assignChange(documentId, seq, findingKeys, items);
+      return null;
+    },
     pickReviewFile: async () => {
       let file: string | undefined;
       if (options.pickFileFor) file = options.pickFileFor() ?? undefined;

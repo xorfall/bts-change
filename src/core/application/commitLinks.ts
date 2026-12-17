@@ -9,7 +9,9 @@
  *   2. searchCodeHost   for each repository (by default every repository seen in any finding)
  *                       and each document path compared for findings of the same document type
  *                       (else no path), recent commits back to 30 days before the finding was
- *                       created, ranked (domain/commitCandidates.ts).
+ *                       created, ranked (domain/commitCandidates.ts). With a message pattern
+ *                       (domain/messagePattern.ts) the whole repository is read too, not only the
+ *                       document's history, and the commits whose message matches come first.
  *   3. readPastedLinks  the links in a text the user pasted.
  *
  * Commits found without a path filter have their file list read for the best few, to tell
@@ -18,6 +20,7 @@
 
 import { rankCandidate, rankCandidates, type CandidateReason, type RankedCommit } from '../domain/commitCandidates.ts';
 import { repoKey, type Commit, type RepoRef } from '../domain/models.ts';
+import { messageMatcher } from '../domain/messagePattern.ts';
 import { acceptsDocument, planRanges } from '../domain/ranges.ts';
 import { followLinks, messagesOf, reasonsOfLink, type Message, type NamedLink } from './messageCommits.ts';
 import { AppError, asAppError } from '../errors.ts';
@@ -29,6 +32,10 @@ import type { Settings } from './settings.ts';
 const log = getLogger('links');
 const LOOK_BACK_DAYS = 30;
 const PER_QUERY = 200;
+/** With a message pattern: how far one repository's history is read. */
+const PATTERN_QUERY = 2000;
+/** Above every other reason a search gives, so matching commits come first. */
+const PATTERN_POINTS = 200;
 const FILE_CHECKS = 25;
 const MAX_CANDIDATES = 100;
 
@@ -39,11 +46,17 @@ export interface CandidateSearch {
   readonly path?: string | null | undefined;
   /** Look back this many days before the finding was created (default 30). */
   readonly lookBackDays?: number | undefined;
+  /** A commit message pattern; absent: the one in Settings; empty: none. */
+  readonly message?: string | undefined;
 }
 
 export type { NamedLink };
 
-export type Candidate = RankedCommit & { readonly touchesDocument: boolean | null };
+export type Candidate = RankedCommit & {
+  readonly touchesDocument: boolean | null;
+  /** Its message matches the pattern, with an item of the finding when the pattern has items. */
+  readonly matchesPattern: boolean;
+};
 
 /** What the code host search found. */
 export interface CandidateResult {
@@ -51,6 +64,9 @@ export interface CandidateResult {
   readonly candidates: readonly Candidate[];
   readonly searched: readonly { readonly repo: string; readonly path: string | null; readonly commits: number; readonly problem: string | null }[];
   readonly notBefore: string | null;
+  /** The message pattern used ('' for none) and how many of the candidates match it. */
+  readonly message: string;
+  readonly matching: number;
 }
 
 /** What the links of the messages (or of a pasted text) lead to. */
@@ -86,8 +102,9 @@ const notBeforeOf = (finding: FindingFacts, days: number): string | null =>
 interface Found {
   readonly commit: Commit;
   readonly byPath: boolean;
-  /** Reasons that are known before ranking (the message that names the commit). */
+  /** Reasons that are known before ranking (the message that names the commit, the pattern). */
   readonly named: readonly CandidateReason[];
+  readonly matchesPattern?: boolean;
 }
 
 /** Ranks commits not linked to the finding yet, reading the file lists of the best ones. */
@@ -115,8 +132,9 @@ const rankFound = async (deps: LinkDeps, settings: Settings, finding: FindingFac
       log.warn('candidates.files_failed', 'File list could not be read', { commit: entry.ranked.commit.displayId }, asAppError(error).code);
     }
   }
+  const matching = new Set(found.filter((f) => f.matchesPattern).map((f) => f.commit.id));
   const touches = new Map(ranked.map((r) => [r.ranked.commit.id, r.touchesDocument]));
-  return rankCandidates(ranked.map((r) => r.ranked), MAX_CANDIDATES).map((r) => ({ ...r, touchesDocument: touches.get(r.commit.id) ?? null }));
+  return rankCandidates(ranked.map((r) => r.ranked), MAX_CANDIDATES).map((r) => ({ ...r, touchesDocument: touches.get(r.commit.id) ?? null, matchesPattern: matching.has(r.commit.id) }));
 };
 
 /** Adds the reasons of the messages that name a commit. */
@@ -167,6 +185,18 @@ export const searchCodeHost = (deps: LinkDeps, settings: Settings, key: string, 
       : (finding.docType ? deps.store.documentPathsByType().get(finding.docType) : undefined) ?? [null];
     const notBefore = notBeforeOf(finding, search.lookBackDays ?? LOOK_BACK_DAYS);
 
+    const message = (search.message ?? settings.titlePattern.commitMessage).trim();
+    const matcher = messageMatcher(message, settings.titlePattern.itemPrefix);
+    const { itemPrefix } = settings.titlePattern;
+    /** The reason a matching message gives; null when it does not match or names other items only. */
+    const patternReason = (commit: Commit): CandidateReason | null => {
+      const match = matcher?.(commit.message);
+      if (!match) return null;
+      if (match.items === null) return { points: PATTERN_POINTS, words: `Message has "${message}"` };
+      if (!match.items.some((n) => finding.items.includes(n))) return null;
+      return { points: PATTERN_POINTS, words: `Message pattern names ${match.items.map((n) => `${itemPrefix}${n}`).join(', ')}` };
+    };
+
     const found = new Map<string, Found>();
     const searched: CandidateResult['searched'][number][] = [];
     for (const repo of repos) {
@@ -175,7 +205,8 @@ export const searchCodeHost = (deps: LinkDeps, settings: Settings, key: string, 
           const commits = await deps.codeHost.listCommits(repo, { path, limit: PER_QUERY, notBefore });
           for (const commit of commits) {
             const id = `${repoKey(repo)}#${commit.id}`;
-            found.set(id, { commit, byPath: Boolean(path) || Boolean(found.get(id)?.byPath), named: [] });
+            const reason = patternReason(commit);
+            found.set(id, { commit, byPath: Boolean(path) || Boolean(found.get(id)?.byPath), named: reason ? [reason] : [], matchesPattern: reason !== null });
           }
           searched.push({ repo: repoKey(repo), path, commits: commits.length, problem: null });
         } catch (error) {
@@ -185,9 +216,30 @@ export const searchCodeHost = (deps: LinkDeps, settings: Settings, key: string, 
         }
       }
     }
+    if (matcher) {
+      for (const repo of repos) {
+        try {
+          const commits = await deps.codeHost.listCommits(repo, { path: null, limit: PATTERN_QUERY, notBefore });
+          let matches = 0;
+          for (const commit of commits) {
+            const reason = patternReason(commit);
+            if (!reason) continue;
+            matches++;
+            const id = `${repoKey(repo)}#${commit.id}`;
+            if (!found.has(id)) found.set(id, { commit, byPath: false, named: [reason], matchesPattern: true });
+          }
+          log.info('candidates.pattern', 'Commit messages matched against the pattern', { repo: repoKey(repo), message, read: commits.length, matches });
+        } catch (error) {
+          const app = asAppError(error);
+          log.warn('candidates.repo_failed', app.spec.title, { repo: repoKey(repo), path: null, detail: app.detail }, app.code);
+          searched.push({ repo: repoKey(repo), path: null, commits: 0, problem: `${app.code} ${app.spec.title}` });
+        }
+      }
+    }
     const candidates = await rankFound(deps, settings, finding, [...found.values()]);
-    sp.note({ repos: repos.length, paths: paths.length, listed: found.size, candidates: candidates.length, best: candidates[0]?.score ?? null });
-    return { key, candidates, searched, notBefore };
+    const matching = candidates.filter((c) => c.matchesPattern).length;
+    sp.note({ message, matching, repos: repos.length, paths: paths.length, listed: found.size, candidates: candidates.length, best: candidates[0]?.score ?? null });
+    return { key, candidates, searched, notBefore, message, matching };
   }));
 
 // ------------------------------------------------------------------ link, unlink

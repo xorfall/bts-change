@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildDocumentChanges, type DocumentDeps } from '../../../src/core/application/buildDocumentChanges.ts';
-import { lookInActivity, readPastedLinks } from '../../../src/core/application/commitLinks.ts';
+import { lookInActivity, readPastedLinks, searchCodeHost } from '../../../src/core/application/commitLinks.ts';
 import { discoverFindings } from '../../../src/core/application/discoverFindings.ts';
 import type { DocumentChangeRecord, FindingStore } from '../../../src/core/application/findingStore.ts';
 import { JobRunner } from '../../../src/core/application/jobs.ts';
@@ -17,7 +17,7 @@ import { AppError } from '../../../src/core/errors.ts';
 
 const repo: RepoRef = { projectKey: 'DOC', slug: 'documents', name: 'documents', url: '' };
 const clock = { nowIso: () => '2026-12-16T10:00:00.000Z' };
-const settings = (): Settings => ({ ...defaultSettings(), titlePattern: { prefix: 'Sample Review', docTypes: ['ABC'], separator: '//', itemPrefix: 'AI-' } });
+const settings = (): Settings => ({ ...defaultSettings(), titlePattern: { ...defaultSettings().titlePattern, prefix: 'Sample Review', docTypes: ['ABC'] } });
 const hit = (key: string, summary: string): IssueSummary => ({ key, id: key.replace(/\D/g, ''), summary, status: 'Open', updated: '', url: '' });
 const commit = (id: string, ts: string, path: string, type: 'ADD' | 'MODIFY' = 'MODIFY', extra: Partial<Commit> = {}): Commit => ({
   repo, id, displayId: id, message: id, author: null, timestamp: ts, files: [{ path, changeType: type, srcPath: null }], filesComplete: true, parents: [`${id}-parent`], merge: false, url: '', ...extra,
@@ -156,6 +156,28 @@ describe('links in the messages', () => {
     const host = codeHost({ commit: async (_r, id) => commit(id, '1', 'x', 'MODIFY', { files: [], filesComplete: false, parents: ['p'] }) });
     return { deps: { codeHost: host, store, clock }, settings: withHost, links, saved };
   };
+
+  it('should put commits whose message matches the pattern first, from any file of the repository', async () => {
+    // Arrange
+    const { deps: d, settings: s } = setup([]);
+    const say = (id: string, message: string): Commit => commit(id, '2026-11-03T00:00:00.000Z', 'x', 'MODIFY', { message });
+    const onPath = [say('a1', 'Fix the ABC text (AI-12, AI-13)')];
+    const anywhere = [...onPath, say('a2', 'DEMO-77 [AI-13, AI-68] Same problem elsewhere'), say('a3', 'DEMO-78 [AI-99] Other work'), say('a4', 'wip')];
+    Object.assign(d.store, { documentPathsByType: () => new Map([['ABC', ['docs/ABC.docx']]]) });
+    const asked: unknown[] = [];
+    const host = codeHost({ changes: async () => [], listCommits: async (_r, o) => { asked.push(o.path); return o.path ? onPath : anywhere; } });
+    // Act
+    const byDefault = await searchCodeHost({ ...d, codeHost: host }, s, 'DEMO-1', {});
+    const byText = await searchCodeHost({ ...d, codeHost: host }, s, 'DEMO-1', { message: 'WIP' });
+    const without = await searchCodeHost({ ...d, codeHost: host }, s, 'DEMO-1', { message: '' });
+    // Assert
+    expect(byDefault.candidates.map((c) => [c.commit.id, c.matchesPattern])).toEqual([['a2', true], ['a1', false]]);
+    expect(byDefault.candidates[0]?.reasons[0]?.words).toBe('Message pattern names AI-13, AI-68');
+    expect([byDefault.matching, byDefault.message]).toEqual([1, '<KEY> [<ITEMS>]']);
+    expect(byText.candidates[0]).toMatchObject({ commit: { id: 'a4' }, matchesPattern: true });
+    expect(without.candidates.map((c) => c.commit.id)).toEqual(['a1']);
+    expect(asked).toEqual(['docs/ABC.docx', null, 'docs/ABC.docx', null, 'docs/ABC.docx']);
+  });
 
   it('should offer a commit named in a comment as clear and link nothing by itself', async () => {
     // Arrange

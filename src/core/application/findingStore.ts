@@ -86,6 +86,16 @@ export interface ManualLink {
   readonly reasons: readonly CandidateReason[];
 }
 
+/** The items the user chose for one change (domain/itemAssignment.ts `changeKey`). */
+export interface ChangeAssignment {
+  readonly findingKey: string;
+  readonly repoKey: string;
+  readonly path: string;
+  readonly changeKey: string;
+  /** Numbers among the finding's items; empty: none of them. */
+  readonly items: readonly number[];
+}
+
 export interface StoreCounts {
   readonly findings: number;
   readonly reviewImports: number;
@@ -159,6 +169,10 @@ export interface FindingStore {
   knownRepos(): RepoRef[];
   /** Document paths compared for findings of each document type. */
   documentPathsByType(): Map<string, string[]>;
+  /** Remembers which of the finding's items a change of its document belongs to; null forgets it. */
+  saveChangeAssignment(assignment: Omit<ChangeAssignment, 'items'> & { readonly items: readonly number[] | null }, at: string): void;
+  /** The user's choices for one finding. */
+  changeAssignments(key: string): ChangeAssignment[];
   /** How much work is stored, said before a reset. */
   counts(): StoreCounts;
   /** Deletes every finding, review import and all that belongs to them. Cannot be undone. */

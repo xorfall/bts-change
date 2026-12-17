@@ -26,7 +26,7 @@ decrypted there); everything else stays readable.
 | | Query | Empty: built from the title prefix. The title pattern filters the hits exactly. |
 | | Development source | The development panel's application type(s); usually `stash`. |
 | Code host | Base URL, sign-in, timeout | |
-| Title pattern | Prefix, document types, separator (`//`), item prefix (`AI-`) | Titles look like `<prefix> <TYPE>//<item prefix><n>[, <n>...]`. "Try a title" checks one. |
+| Title pattern | Prefix, document types, separator (`//`), item prefix (`AI-`), commit message (`<KEY> [<ITEMS>]`) | Titles look like `<prefix> <TYPE>//<item prefix><n>[, <n>...]`. "Try a title" checks one. |
 | Documents | Globs of document files, globs to ignore | Default `*.docx`, ignoring Word lock files `~$*`. |
 | Compare | Word when available / Word / built-in; fall back to built-in; author | Word compare runs through PowerShell and Word's own Compare. |
 | Network | System (OS certificates and proxy) / built-in TLS; CA file; verify | Use a CA file only if the server's certificate is not trusted by the OS. |
@@ -50,6 +50,18 @@ table or figure caption it names ("Tablo 8.3"), the section number ("5.1.2", hea
 are recomputed as Word shows them), the heading title. The screen always says which rule
 matched, or that nothing did and which changes are nearest.
 
+## One review item, several findings; one finding, several items
+
+An item shows the changes of every finding whose title cites it, also those in another document.
+A finding of another document type counts when the spreadsheet has the number under one type only.
+
+A finding opened for several items does not say which change is whose. Each change is decided by
+itself, in this order: your choice; the item whose section holds it (when the commit message names
+one of those, that one); the items the messages of the document's commits name; else it stays with
+all of them and the screen says it is not told apart. Press the item numbers under a change to
+decide; press them again to leave it to the rules. Your choice is kept through later compares as
+long as the change's text stays the same, and the export follows it.
+
 ## Which commits a work item has
 
 Sync links what the tracker's development panel lists, and nothing else. For the rest,
@@ -60,7 +72,11 @@ press Link, and a link made there stays through every sync until you press Unlin
    logs (a commit, a pull request's commits, a branch's recent commits). A link must start with
    the code host address in Settings. "Link all" takes the commit and pull request links, not
    branch links nor links whose line names only items of other work items.
-2. **Search code host**: recent commits ranked by their message, author, time and files.
+2. **Search code host**: recent commits ranked by their message, author, time and files. The
+   **Message** pattern puts matching commits first (or shows only them) and reads the whole
+   repository for them, not only the document's history: `<KEY>` is any issue key, `<ITEMS>` one
+   or more item numbers, `*` anything, other text is taken as it is. With `<ITEMS>` a message
+   counts only when it names an item of the finding. Only the default branch is read.
 3. **Paste a link**: the same links, pasted by you.
 
 After linking, compare the documents again. Find commits stays available, so more can be added
@@ -77,9 +93,9 @@ item is a tracked change whose comment, and whose author, is the item's number; 
 and no date is written.
 
 - Whose change it is: every commit in between is compared on its own, and each change is tied to
-  the commits that made it. For a finding of several items, the item whose section (from the
-  spreadsheet) holds the change and the items the commit message names decide; when neither
-  does, all the finding's items are named.
+  the commits that made it. The items come from the findings those commits are linked to, decided
+  as above; a change that stays with several items names them all (`AI-63, AI-68`).
+- A number that means another item in that document is written with its type (`ABC AI-63`).
 - Changes made only by other work are in the text without marks; the dialog counts them.
 - A change that could not be tied keeps its mark with `AI-?`.
 - Work on a branch that is in no common version gets a file of its own.

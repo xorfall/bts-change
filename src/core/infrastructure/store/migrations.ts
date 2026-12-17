@@ -242,4 +242,50 @@ export const MIGRATION_5 = `ALTER TABLE manual_link ADD COLUMN source TEXT NOT N
  */
 export const MIGRATION_6 = `DELETE FROM manual_link WHERE source <> 'manual';`;
 
-export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6];
+/**
+ * 7: the review items the user chose for a change of a finding's document, when nothing else
+ * told them apart. `change_key` names the change by its text and place (domain/itemAssignment.ts),
+ * `items` are the finding's item numbers ([]: none of them).
+ */
+export const MIGRATION_7 = `
+  CREATE TABLE change_assignment (
+    finding_key TEXT NOT NULL REFERENCES finding(key) ON DELETE CASCADE,
+    repo_key TEXT NOT NULL,
+    path TEXT NOT NULL,
+    change_key TEXT NOT NULL,
+    items TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (finding_key, repo_key, path, change_key)
+  );
+`;
+
+/**
+ * 8: two documents of one spreadsheet may use the same item number, so an item of an import is
+ * known by its first row instead of its number. SQLite cannot change a primary key in place.
+ */
+export const MIGRATION_8 = `
+  CREATE TABLE review_item_new (
+    import_id INTEGER NOT NULL REFERENCES review_import(id) ON DELETE CASCADE,
+    item_no INTEGER NOT NULL,
+    project TEXT NOT NULL DEFAULT '',
+    document_name TEXT NOT NULL DEFAULT '',
+    document_number TEXT NOT NULL DEFAULT '',
+    reviewer TEXT NOT NULL DEFAULT '',
+    section TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT '',
+    response TEXT NOT NULL DEFAULT '',
+    extra TEXT NOT NULL DEFAULT '{}',
+    first_row INTEGER NOT NULL,
+    last_row INTEGER NOT NULL,
+    parts TEXT NOT NULL DEFAULT '[]',
+    doc_type TEXT NOT NULL DEFAULT '',
+    document_key TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (import_id, first_row)
+  );
+  INSERT INTO review_item_new SELECT import_id, item_no, project, document_name, document_number, reviewer, section, comment, response,
+    extra, first_row, last_row, parts, doc_type, document_key FROM review_item;
+  DROP TABLE review_item;
+  ALTER TABLE review_item_new RENAME TO review_item;
+`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6, MIGRATION_7, MIGRATION_8];

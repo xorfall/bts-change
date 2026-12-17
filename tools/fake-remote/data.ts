@@ -265,7 +265,7 @@ export const DOCUMENTS_REPO: FakeRepo = {
         { path: 'docs/GHI.docx', type: 'ADD', content: 'ghi-v1' }] },
     { id: C.c1, message: 'DEMO-1 Identify inputs by number and revision (AI-12)', author: ALEX, time: utc('2026-11-03T09:00:00Z'),
       parents: [C.c0], issues: ['DEMO-1'], changes: [{ path: 'docs/ABC.docx', type: 'MODIFY', content: 'abc-v2' }] },
-    { id: C.c2, message: 'Fix wording in the scope paragraph', author: SAM, time: utc('2026-11-04T12:00:00Z'),
+    { id: C.c2, message: 'DEMO-9 [AI-13, AI-40] Fix wording in the scope paragraph', author: SAM, time: utc('2026-11-04T12:00:00Z'),
       parents: [C.c1], issues: [], changes: [{ path: 'docs/ABC.docx', type: 'MODIFY', content: 'abc-v3' }] },
     { id: C.c3, message: 'DEMO-1 Define output timing and records (AI-13)', author: ALEX, time: utc('2026-11-06T10:00:00Z'),
       parents: [C.c2], issues: ['DEMO-1'], changes: [{ path: 'docs/ABC.docx', type: 'MODIFY', content: 'abc-v4' }] },

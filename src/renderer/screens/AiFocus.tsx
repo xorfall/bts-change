@@ -1,12 +1,13 @@
 /**
  * One review item in focus (draft A): what was asked, then what changed in the document's
  * matching section rendered like a page (unchanged neighbours in quiet ink as context), then
- * secondary facts. The header always says how the change was found (caption, section number,
+ * the changes that may belong to another item of the same finding or are in another document (the
+ * user decides there), then secondary facts. The header always says how the change was found (caption, section number,
  * heading title) or that it was not; every state that is not "changed here" offers its next step.
  */
 
 import { useState } from 'react';
-import type { AiFocus, Args, CommitView, ErrorView, MatchedChange } from '../../shared/api.ts';
+import type { AiFocus, AiRow, Args, CommitView, ErrorView, ItemRef, MatchedChange } from '../../shared/api.ts';
 import { CommitTable, UnlinkButton } from '../components/CommitTable.tsx';
 import { ErrorNotice, WarnNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
@@ -15,7 +16,7 @@ import { Button, Disclosure, Facts } from '../components/ui.tsx';
 import { call, useCall } from '../lib/api.ts';
 import { dateTime, plural, shortSha } from '../lib/format.ts';
 import type { Navigator } from '../lib/navigation.ts';
-import { AI_STATE_WORDS, BASIS_WORDS } from '../lib/states.ts';
+import { AI_STATE_WORDS, ASSIGNMENT_WORDS, BASIS_WORDS } from '../lib/states.ts';
 import { useUnlink } from '../lib/unlink.ts';
 import { FindCommits } from './detail/FindCommits.tsx';
 
@@ -35,6 +36,7 @@ export const AiFocusPane = ({ id, revision, running, nav, onChanged, onOpenFindi
   const focus = useCall('aiFocus', [docType, no], [id, revision]);
   /** The finding whose "Find commits" dialog is open. */
   const [commitsOf, setFindingCommits] = useState<string | null>(null);
+  const assign = useAssign(onChanged);
   const f = focus.data;
   if (!f) return <section className="ai-focus">{focus.error ? <div className="ai-body"><ErrorNotice error={focus.error} /></div> : null}</section>;
   const { row, item } = f;
@@ -49,9 +51,10 @@ export const AiFocusPane = ({ id, revision, running, nav, onChanged, onOpenFindi
         <div className="ai-kicker">
           <span className="mono">{row.docType || 'Type not read'}</span>
           {row.findings.map((x) => (
-            <span key={x.key}>Finding <button type="button" className="link-btn mono" onClick={() => onOpenFinding(x.key)}>{x.key}</button> · {x.status}</span>
+            <span key={x.key}>
+              Finding <button type="button" className="link-btn mono" title={x.summary} onClick={() => onOpenFinding(x.key)}>{x.key}</button> · {x.status}{alsoFor(x, row) ? ` · ${alsoFor(x, row)}` : ''}
+            </span>
           ))}
-          {f.siblings.length ? <span>· cites {f.siblings.length + 1} items</span> : null}
         </div>
         <div className="ai-title">
           <h1><span className="mono">AI-{row.itemNo}</span> · {row.section || 'No section given'}</h1>
@@ -59,7 +62,7 @@ export const AiFocusPane = ({ id, revision, running, nav, onChanged, onOpenFindi
             {finding ? <Button onClick={() => onOpenFinding(finding.key)}>Open finding</Button> : null}
             {finding ? <Button kind={row.state === 'nocommit' ? 'primary' : 'default'} onClick={() => setFindingCommits(finding.key)}>Find commits…</Button> : null}
             {row.state === 'notcompared' ? <Button kind="primary" onClick={compare}>Compare documents</Button> : null}
-            {redline ? <Button kind={row.state === 'here' ? 'primary' : 'default'} onClick={() => void call('openArtifact', redline)}>Open redline in Word</Button> : null}
+            {redline ? <Button kind={row.state === 'here' || row.state === 'chosen' ? 'primary' : 'default'} onClick={() => void call('openArtifact', redline)}>Open redline in Word</Button> : null}
           </span>
         </div>
         <div className="ai-verdict">
@@ -97,8 +100,18 @@ export const AiFocusPane = ({ id, revision, running, nav, onChanged, onOpenFindi
         <section className="section">
           <div className="section-head"><h2>Done in the document</h2><span className="section-meta mono">{[...new Set(f.matched.map((m) => m.path))].join(', ') || f.documents.map((d) => d.path).join(', ')}</span></div>
           <StateNotice focus={f} onFindCommits={setFindingCommits} onCompare={compare} />
-          {f.matched.length ? <DocumentPage changes={f.matched} /> : null}
-          {!f.matched.length && f.nearest.length ? (
+          {assign.error ? <ErrorNotice error={assign.error} /> : null}
+          {f.matched.length ? <DocumentPage changes={f.matched} assign={assign} severalFindings={row.findings.length > 1} /> : null}
+          {openGroups(f.open, row).map((g) => (
+            <Disclosure key={`${g.path}${g.findings.join()}`} defaultOpen={!f.matched.length} title={`${plural(g.changes.length, 'more change')} in ${g.path.split('/').pop()} by ${g.findings.join(', ')}`}
+              meta={<span className="ui-faint">{[g.others.length ? `also opened for ${g.others.map(itemName).join(', ')}` : '', g.otherDocument ? 'another document' : ''].filter(Boolean).join(' · ')}</span>}>
+              <div className="open-changes">
+                {g.changes.slice(0, OPEN_SHOWN).map((m) => <ChangeLine key={`${m.documentId}#${m.item.seq}`} change={m} assign={assign} showWhere />)}
+                {g.changes.length > OPEN_SHOWN ? <button type="button" className="link-btn" onClick={() => onOpenFinding(g.findings[0] as string, 'documents')}>{plural(g.changes.length - OPEN_SHOWN, 'more change')} in the finding ›</button> : null}
+              </div>
+            </Disclosure>
+          ))}
+          {!f.matched.length && !f.open.length && f.nearest.length ? (
             <div className="doc-page is-quiet">
               <div className="section-head"><h2>Changes nearest to {f.ref.number ?? f.ref.caption?.number ?? row.section}</h2><span className="section-meta">by section number</span></div>
               {f.nearest.map((m) => <ChangeLine key={`${m.documentId}#${m.item.seq}`} change={m} showWhere />)}
@@ -130,7 +143,7 @@ export const AiFocusPane = ({ id, revision, running, nav, onChanged, onOpenFindi
             </span>
           </div>
         </div>
-        <Disclosure title="From the spreadsheet" meta={<span className="ui-faint">rows {item.firstRow}{item.lastRow !== item.firstRow ? `–${item.lastRow}` : ''}</span>}>
+        <Disclosure title="From the spreadsheet" meta={<span className="ui-faint">{item.lastRow !== item.firstRow ? `rows ${item.firstRow}–${item.lastRow}` : `row ${item.firstRow}`}</span>}>
           <Facts rows={[
             ['Reviewer', item.reviewer], ['Project', item.project], ['Document name', item.documentName],
             ['Document number', <span key="n" className="mono">{item.documentNumber}</span>], ['Section', item.section],
@@ -172,10 +185,90 @@ const FindCommitsOf = ({ findingKey, running, onClose, onChanged }: { findingKey
   return detail.data ? <FindCommits detail={detail.data} running={running} onClose={onClose} onChanged={onChanged} onStart={start} /> : null;
 };
 
+/** Changes shown per group of open changes before the rest is left to the finding. */
+const OPEN_SHOWN = 40;
+
+const itemName = (ref: ItemRef): string => `AI-${ref.itemNo}`;
+const sameItem = (a: ItemRef, b: ItemRef): boolean => a.itemNo === b.itemNo && a.docType === b.docType;
+
+/** "also AI-68", "opened for DEF": what else the finding was opened for. */
+const alsoFor = (finding: AiRow['findings'][number], row: AiRow): string => {
+  const others = finding.items.filter((i) => !sameItem(i, row));
+  return [others.length ? `also ${others.map(itemName).join(', ')}` : '', finding.docType && finding.docType !== row.docType ? `opened for ${finding.docType}` : ''].filter(Boolean).join(' · ');
+};
+
+interface OpenGroup {
+  readonly path: string;
+  readonly findings: readonly string[];
+  readonly otherDocument: boolean;
+  /** The other items the findings were opened for. */
+  readonly others: readonly ItemRef[];
+  readonly changes: readonly MatchedChange[];
+}
+
+const openGroups = (changes: readonly MatchedChange[], self: ItemRef): OpenGroup[] => {
+  const groups = new Map<string, MatchedChange[]>();
+  for (const c of changes) {
+    const key = `${c.path}\n${c.findings.join()}`;
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  return [...groups.values()].map((list) => {
+    const first = list[0] as MatchedChange;
+    return { path: first.path, findings: first.findings, otherDocument: first.otherDocument, others: first.candidates.filter((c) => !sameItem(c, self)), changes: list };
+  });
+};
+
+interface Assign {
+  readonly busy: boolean;
+  readonly error: ErrorView | null;
+  set(change: MatchedChange, items: readonly ItemRef[] | null): void;
+}
+
+/** The user's word on which items a change belongs to; kept through later compares. */
+const useAssign = (onChanged: () => void): Assign => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorView | null>(null);
+  return {
+    busy, error,
+    set: (change, items) => {
+      setBusy(true);
+      void call('assignChange', change.documentId, change.item.seq, [...change.findings], items ? [...items] : null).then((answer) => {
+        setBusy(false);
+        setError(answer.ok ? null : answer.error);
+        if (answer.ok) onChanged();
+      });
+    },
+  };
+};
+
+/** Which items a change belongs to: shown and changed only where there is more than one. With
+ * nothing pressed the rules decide again. */
+const Belongs = ({ change, assign }: { change: MatchedChange; assign: Assign }) => {
+  const { candidates, assignment } = change;
+  if (candidates.length < 2) return null;
+  const on = assignment.basis === 'shared' ? [] : assignment.items;
+  const toggle = (item: ItemRef): void => {
+    const next = on.some((i) => sameItem(i, item)) ? on.filter((i) => !sameItem(i, item)) : [...on, item];
+    assign.set(change, next.length ? next : null);
+  };
+  return (
+    <div className="belongs">
+      <span className="segmented" role="group" aria-label="Belongs to">
+        {candidates.map((item) => {
+          const active = on.some((i) => sameItem(i, item));
+          return <button key={`${item.docType}${item.itemNo}`} type="button" className={`segment${active ? ' is-active' : ''}`} aria-pressed={active} disabled={assign.busy} onClick={() => toggle(item)}>{itemName(item)}</button>;
+        })}
+      </span>
+      <span className="ui-faint">{ASSIGNMENT_WORDS[assignment.basis]}</span>
+    </div>
+  );
+};
+
 const verdictOf = (f: AiFocus): string => {
   const where = f.ref.caption ? `${f.ref.caption.kind === 'table' ? 'Table' : 'Figure'} ${f.ref.caption.number}` : f.ref.number ?? (f.row.section || 'its section');
   switch (f.row.state) {
     case 'here': return `${plural(f.matched.length, 'change')} in ${where}`;
+    case 'chosen': return `${plural(f.matched.length, 'change')} chosen by you, none in ${where}`;
     case 'elsewhere': return `No change found in ${where}`;
     case 'nocommit': return 'The finding has no commit';
     case 'notcompared': return 'Documents not compared yet';
@@ -210,7 +303,7 @@ const StateNotice = ({ focus: f, onFindCommits, onCompare }: { focus: AiFocus; o
 };
 
 /** The matched changes as a document excerpt, grouped by heading path. */
-const DocumentPage = ({ changes }: { changes: readonly MatchedChange[] }) => {
+const DocumentPage = ({ changes, assign, severalFindings }: { changes: readonly MatchedChange[]; assign: Assign; severalFindings: boolean }) => {
   const groups: { location: string; path: string; items: MatchedChange[] }[] = [];
   for (const change of changes) {
     const last = groups[groups.length - 1];
@@ -226,9 +319,9 @@ const DocumentPage = ({ changes }: { changes: readonly MatchedChange[] }) => {
             {segments.length > 1 ? <div className="doc-crumb">{segments.slice(0, -1).join(' › ')}</div> : null}
             <div className="doc-heading">{segments[segments.length - 1] || 'Before the first heading'}</div>
             {g.items.map((m, i) => (
-              <div key={m.item.seq}>
+              <div key={`${m.documentId}#${m.item.seq}`}>
                 {i === 0 && m.item.contextBefore ? <div className="doc-par is-context"><i /><p>{m.item.contextBefore}</p></div> : null}
-                <ChangeLine change={m} />
+                <ChangeLine change={m} assign={assign} showFinding={severalFindings} />
                 {(i === g.items.length - 1 || g.items[i + 1]?.item.contextBefore) && m.item.contextAfter ? <div className="doc-par is-context"><i /><p>{m.item.contextAfter}</p></div> : null}
               </div>
             ))}
@@ -239,7 +332,7 @@ const DocumentPage = ({ changes }: { changes: readonly MatchedChange[] }) => {
   );
 };
 
-const ChangeLine = ({ change, showWhere = false }: { change: MatchedChange; showWhere?: boolean }) => {
+const ChangeLine = ({ change, assign, showWhere = false, showFinding = false }: { change: MatchedChange; assign?: Assign; showWhere?: boolean; showFinding?: boolean }) => {
   const item = change.item;
   return (
     <div className={`doc-par is-${item.kind}`} title={item.kind}>
@@ -252,6 +345,8 @@ const ChangeLine = ({ change, showWhere = false }: { change: MatchedChange; show
             : item.kind === 'inserted' ? <ins>{item.after}</ins> : item.kind === 'deleted' ? <del>{item.before}</del> : item.after}
         </p>
         {item.note ? <div className="ui-faint">{item.note}</div> : null}
+        {showFinding ? <div className="doc-where">by <span className="mono">{change.findings.join(', ')}</span></div> : null}
+        {assign ? <Belongs change={change} assign={assign} /> : null}
       </div>
     </div>
   );

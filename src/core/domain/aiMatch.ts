@@ -115,7 +115,7 @@ export const nearestChanges = <T extends Pick<ChangeItem, 'location'>>(ref: Sect
 
 // ------------------------------------------------------------------ state of one item
 
-export const AI_STATES = ['here', 'elsewhere', 'nocommit', 'notcompared', 'failed', 'nofinding', 'notype'] as const;
+export const AI_STATES = ['here', 'chosen', 'elsewhere', 'nocommit', 'notcompared', 'failed', 'nofinding', 'notype'] as const;
 export type AiState = (typeof AI_STATES)[number];
 
 export interface AiStateInput {
@@ -124,6 +124,8 @@ export interface AiStateInput {
   /** Documents of the covering findings considered for the item. */
   readonly documents: readonly { readonly status: 'ready' | 'failed' }[];
   readonly matched: number;
+  /** Of the matched ones, how many only the user's choice gave to the item (outside its section). */
+  readonly chosen?: number;
 }
 
 export const aiStateOf = (input: AiStateInput): AiState => {
@@ -131,7 +133,7 @@ export const aiStateOf = (input: AiStateInput): AiState => {
   if (!input.findings.length) return 'nofinding';
   if (input.findings.every((f) => f.syncedAt && f.commitCount === 0)) return 'nocommit';
   if (!input.documents.length) return 'notcompared';
-  if (input.matched > 0) return 'here';
+  if (input.matched > 0) return input.chosen === input.matched ? 'chosen' : 'here';
   if (input.documents.every((d) => d.status === 'failed')) return 'failed';
   return 'elsewhere';
 };

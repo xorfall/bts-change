@@ -14,7 +14,8 @@ import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkComm
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
-import { aiFocus, aiList, type AiFocus, type AiList } from './aiView.ts';
+import type { ItemRef } from '../domain/itemAssignment.ts';
+import { aiFocus, aiList, assignChange, type AiFocus, type AiList } from './aiView.ts';
 import type { ReviewImportSummary, SkippedHit, StoreCounts } from './findingStore.ts';
 import { AppError, asAppError, type ErrorView } from '../errors.ts';
 import { currentRef, getLogger, trace } from '../observability/log.ts';
@@ -187,15 +188,23 @@ export class CoreService {
   }
 
   /** The review items (AIs) of the current spreadsheet with their state. */
-  aiList(): AiList {
-    return aiList(this.deps.store);
+  async aiList(): Promise<AiList> {
+    return aiList(this.deps.store, (await this.deps.settings.load()).titlePattern.itemPrefix);
   }
 
   /** One review item: what was asked and what changed in its section. */
-  aiFocus(docType: string, itemNo: number): AiFocus {
-    const focus = aiFocus(this.deps.store, docType, itemNo);
+  async aiFocus(docType: string, itemNo: number): Promise<AiFocus> {
+    const focus = aiFocus(this.deps.store, (await this.deps.settings.load()).titlePattern.itemPrefix, docType, itemNo);
     if (!focus) throw new AppError('E-APP-404', `review item ${docType} ${itemNo}`);
     return focus;
+  }
+
+  /** The user says which review items a change belongs to (null: forget it, decide by rule). */
+  async assignChange(documentId: number, seq: number, findingKeys: readonly string[], items: readonly ItemRef[] | null): Promise<void> {
+    return trace('review.assign', {}, async () => {
+      assignChange(this.deps.store, this.deps.clock.nowIso(), documentId, seq, findingKeys, items);
+      log.info('review.assigned', 'Items chosen for a change', { documentId, seq, findings: findingKeys, items: items?.map((i) => `${i.docType}#${i.itemNo}`) ?? null });
+    });
   }
 
   // ---------------------------------------------------------------- review spreadsheets

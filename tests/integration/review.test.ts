@@ -102,9 +102,9 @@ describe('review spreadsheet import', () => {
 });
 
 describe('review items and the changes in their sections', () => {
-  it('should give every item a state from its finding and its section', () => {
+  it('should give every item a state from its finding and its section', async () => {
     // Arrange / Act
-    const states = Object.fromEntries(core.aiList().rows.map((r) => [r.id, `${r.state}:${r.basis}`]));
+    const states = Object.fromEntries((await core.aiList()).rows.map((r) => [r.id, `${r.state}:${r.basis}`]));
     // Assert
     expect(states).toMatchObject({
       'ABC#12': 'here:section', 'ABC#13': 'here:section', 'ABC#14': 'nofinding:none', 'DEF#4': 'here:section',
@@ -112,9 +112,9 @@ describe('review items and the changes in their sections', () => {
     });
   });
 
-  it('should show what was asked and the changes of its section when an item is in focus', () => {
+  it('should show what was asked and the changes of its section when an item is in focus', async () => {
     // Arrange / Act
-    const focus = core.aiFocus('ABC', 12);
+    const focus = (await core.aiFocus('ABC', 12));
     // Assert
     expect(focus.item.parts).toHaveLength(2);
     expect(focus.item.parts[0]?.response).toBe('Her girdiye numara ve revizyon harfi verildi.');
@@ -123,9 +123,9 @@ describe('review items and the changes in their sections', () => {
     expect(focus.siblings.map((s) => s.id)).toEqual(['ABC#13']);
   });
 
-  it('should offer the nearest changes when nothing changed in the item\'s section', () => {
+  it('should offer the nearest changes when nothing changed in the item\'s section', async () => {
     // Arrange / Act
-    const focus = core.aiFocus('GHI', 9);
+    const focus = (await core.aiFocus('GHI', 9));
     // Assert
     expect(focus.matched).toEqual([]);
     expect(focus.nearest.length).toBeGreaterThan(0);
@@ -169,7 +169,7 @@ describe('commits linked by hand', () => {
     await core.linkCommit('DEMO-1', candidate.commit.repo, foreign, candidate.score, candidate.reasons);
     await finish(() => core.startJob({ kind: 'compare', keys: ['DEMO-1'] }));
     const linked = core.findingDetail('DEMO-1').documents;
-    const inFocus = core.aiFocus('ABC', 12).commits.find((c) => c.id === foreign);
+    const inFocus = (await core.aiFocus('ABC', 12)).commits.find((c) => c.id === foreign);
     // Act
     const result = await core.unlinkCommits('DEMO-1', [{ repo: 'DOC/documents', id: foreign }]);
     // Assert
@@ -285,7 +285,7 @@ describe('filters and reset', () => {
     expect(deleted).toEqual({ deleted: before, filesLeft: 0 });
     expect(before.findings).toBeGreaterThan(0);
     expect(core.storeCounts()).toEqual({ findings: 0, reviewImports: 0, reviewItems: 0, linkedByHand: 0, documentChanges: 0 });
-    expect(core.aiList()).toMatchObject({ rows: [], imports: [] });
+    expect((await core.aiList())).toMatchObject({ rows: [], imports: [] });
     expect(core.listFindings({}).lastDiscovery).toBeNull();
     expect(existsSync(path.join(dataDir, 'artifacts'))).toBe(false);
     expect((await core.settingsView()).settings.titlePattern.prefix).toBe('Sample Review');
