@@ -235,4 +235,11 @@ export const MIGRATION_4 = `
  */
 export const MIGRATION_5 = `ALTER TABLE manual_link ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';`;
 
-export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5];
+/**
+ * 6: only the user links commits outside the tracker's development again. Links an earlier
+ * version made by itself from the messages go, and so does its memory of dismissed ones; Find
+ * commits offers them. The `source` column stays and is no longer read.
+ */
+export const MIGRATION_6 = `DELETE FROM manual_link WHERE source <> 'manual';`;
+
+export const MIGRATIONS: readonly string[] = [MIGRATION_1, MIGRATION_2, MIGRATION_3, MIGRATION_4, MIGRATION_5, MIGRATION_6];

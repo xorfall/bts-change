@@ -90,6 +90,8 @@ const clip = (text: string): string | null => {
 
 class Walker {
   readonly items: Draft[] = [];
+  /** The paragraph of each item, by the same index. */
+  readonly paragraphs: Element[] = [];
   private readonly headings: HeadingResolver;
   private readonly path = new HeadingPath();
   readonly noteLocations = new Map<string, string>();
@@ -200,6 +202,7 @@ class Walker {
         this.waitingAfter.push(draft);
       }
       this.items.push(draft);
+      this.paragraphs.push(p);
     } else if (state.body && state.cell === null && level === null) {
       const text = clip(afterTextOf(p));
       if (text) {
@@ -402,8 +405,16 @@ const STORY_CONTAINERS: readonly { readonly rel: string; readonly container: Cha
 
 const NOTE_CONTAINERS: Record<NoteKind, ChangeContainer> = { footnote: 'footnote', endnote: 'endnote', comment: 'comment' };
 
+/** A change item with the paragraph it was read from (in the package's parsed parts). */
+export interface TrackedParagraph {
+  readonly item: ChangeItem;
+  readonly paragraph: Element;
+}
+
 /** Every tracked change of a package, in order (see the module comment). */
-export const readTrackedChangesFrom = (pkg: DocxPackage): ChangeItem[] => {
+export const readTrackedChangesFrom = (pkg: DocxPackage): ChangeItem[] => trackedParagraphsOf(pkg).map((t) => t.item);
+
+export const trackedParagraphsOf = (pkg: DocxPackage): TrackedParagraph[] => {
   const walker = new Walker(new HeadingResolver(stylesOf(pkg)));
   walker.blocks(bodyOf(pkg), { container: 'body', body: true, location: '', cell: null, row: null, tables: { count: 0 } });
   for (const story of STORY_CONTAINERS) {
@@ -422,7 +433,7 @@ export const readTrackedChangesFrom = (pkg: DocxPackage): ChangeItem[] => {
       walker.blocks(note, { container: NOTE_CONTAINERS[kind], body: false, location, cell: null, row: null, tables });
     }
   }
-  return walker.items.map((item, index) => ({ seq: index + 1, ...item }));
+  return walker.items.map((item, index) => ({ item: { seq: index + 1, ...item }, paragraph: walker.paragraphs[index] as Element }));
 };
 
 /** Reads every tracked change from .docx bytes. */

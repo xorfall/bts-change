@@ -273,7 +273,7 @@ const CHANGE_RECORDS: ReadonlySet<string> = new Set([
 ]);
 
 /** True for an empty marker `w:ins`/`w:del` inside properties (paragraph mark, row). */
-const isPropertyMarker = (el: Element): boolean => {
+export const isPropertyMarker = (el: Element): boolean => {
   const parent = el.parentNode;
   return isW(parent, 'rPr') || isW(parent, 'trPr') || isW(parent, 'tcPr');
 };

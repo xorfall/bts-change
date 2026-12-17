@@ -7,14 +7,15 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { ArtifactRef, ArtifactStore, Clock, CodeHost, EngineAvailability, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
+import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, ExportFolder, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
 import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
-import { findCommitCandidates, linkCommit, unlinkCommit, type CandidateResult, type CandidateSearch } from './commitLinks.ts';
+import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommit, type CandidateResult, type CandidateSearch, type LinkDeps, type NamedResult } from './commitLinks.ts';
+import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
 import { aiFocus, aiList, type AiFocus, type AiList } from './aiView.ts';
-import type { ReviewImportSummary, SkippedHit } from './findingStore.ts';
+import type { ReviewImportSummary, SkippedHit, StoreCounts } from './findingStore.ts';
 import { AppError, asAppError, type ErrorView } from '../errors.ts';
 import { currentRef, getLogger, trace } from '../observability/log.ts';
 import type { QueryResult } from '../observability/query.ts';
@@ -50,6 +51,8 @@ export interface CoreDeps {
   readonly engines: readonly RedlineEngine[];
   readonly reader: TrackedChangeReader;
   readonly workbooks: WorkbookReader;
+  readonly activityWriter: ChangeActivityWriter;
+  readonly exportFolder: ExportFolder;
   readonly empty: EmptyDocumentFactory;
   readonly clock: Clock;
   readonly diagnostics: DiagnosticsSource;
@@ -102,6 +105,8 @@ export class CoreService {
   readonly jobs = new JobRunner();
   private readonly deps: CoreDeps;
   private readonly staged = new Map<string, StagedFile>();
+  /** Results of this session's exports by job id. */
+  private readonly exports = new Map<number, ExportResult>();
 
   constructor(deps: CoreDeps) {
     this.deps = deps;
@@ -222,24 +227,87 @@ export class CoreService {
 
   // ---------------------------------------------------------------- commits linked by hand
 
-  async findCommitCandidates(key: string, search: CandidateSearch): Promise<CandidateResult> {
+  private async linkDeps(): Promise<{ deps: LinkDeps; settings: Settings }> {
+    const settings = await this.deps.settings.load();
+    const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+    return { deps: { codeHost, store: this.deps.store, clock: this.deps.clock }, settings };
+  }
+
+  /** The code host links written in the finding's description, comments and work logs. */
+  async lookInActivity(key: string): Promise<NamedResult> {
+    return trace('links.activity', { finding: key }, async () => {
+      const { deps, settings } = await this.linkDeps();
+      return lookInActivity(deps, settings, key);
+    });
+  }
+
+  async searchCodeHost(key: string, search: CandidateSearch): Promise<CandidateResult> {
     return trace('links.candidates', { finding: key }, async () => {
-      const settings = await this.deps.settings.load();
-      const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
-      return findCommitCandidates({ codeHost, store: this.deps.store, clock: this.deps.clock }, settings, key, search);
+      const { deps, settings } = await this.linkDeps();
+      return searchCodeHost(deps, settings, key, search);
+    });
+  }
+
+  async readPastedLinks(key: string, text: string): Promise<NamedResult> {
+    return trace('links.pasted', { finding: key }, async () => {
+      const { deps, settings } = await this.linkDeps();
+      return readPastedLinks(deps, settings, key, text);
     });
   }
 
   async linkCommit(key: string, repo: RepoRef, commitId: string, score: number | null, reasons: readonly CandidateReason[]): Promise<void> {
     return trace('links.link', { finding: key }, async () => {
-      const settings = await this.deps.settings.load();
-      const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
-      await linkCommit({ codeHost, store: this.deps.store, clock: this.deps.clock }, key, repo, commitId, score, reasons);
+      await linkCommit((await this.linkDeps()).deps, key, repo, commitId, score, reasons);
     });
   }
 
   async unlinkCommit(key: string, repo: string, commitId: string): Promise<void> {
     return trace('links.unlink', { finding: key }, () => unlinkCommit({ store: this.deps.store }, key, repo, commitId));
+  }
+
+  // ---------------------------------------------------------------- export, reset
+
+  /** The documents whose change activity can be exported, and the findings that have none. */
+  exportList(): ExportList {
+    return exportList(this.deps.store);
+  }
+
+  /** Exports the documents into a folder the user chose; the job's result is `exportResult`. */
+  startExport(ids: readonly string[], folder: string): JobView {
+    let id = 0;
+    const job = this.jobs.start('export', `Export ${plural(ids.length, 'document')}`, async (ctx) => {
+      const settings = await this.deps.settings.load();
+      const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
+      const result = await exportActivity({ ...this.documentDeps(codeHost), writer: this.deps.activityWriter, folder: this.deps.exportFolder }, settings, ids, folder, ctx);
+      this.exports.set(id, result);
+      return `${plural(result.files.filter((f) => f.file).length, 'file')} saved to ${folder}`;
+    });
+    id = job.id;
+    return job;
+  }
+
+  exportResult(jobId: number): ExportResult | null {
+    return this.exports.get(jobId) ?? null;
+  }
+
+  storeCounts(): StoreCounts {
+    return this.deps.store.counts();
+  }
+
+  /** Deletes every finding, review item, imported spreadsheet and stored document version.
+   * Settings, credentials and logs stay. Refused while a job runs. */
+  async reset(): Promise<StoreCounts> {
+    return trace('data.reset', {}, async () => {
+      const running = this.jobs.current();
+      if (running) throw new AppError('E-APP-409', `${running.label} is running`, { job: running.id });
+      const deleted = this.deps.store.counts();
+      this.deps.store.clearAll();
+      await this.deps.artifacts.clear();
+      this.staged.clear();
+      this.exports.clear();
+      log.warn('data.reset', 'All findings, review items and documents deleted by the user', { ...deleted });
+      return deleted;
+    });
   }
 
   artifactPath(ref: ArtifactRef): string {

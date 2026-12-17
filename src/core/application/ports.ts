@@ -77,6 +77,29 @@ export interface TrackedChangeReader {
   read(redlinePath: string): Promise<ChangeItem[]>;
 }
 
+export interface ChangeActivityResult {
+  /** Comments written: one per run of neighbouring changes with the same label. */
+  readonly comments: number;
+  /** Changes that stay marked, and changes accepted into the text. */
+  readonly marked: number;
+  readonly accepted: number;
+}
+
+/** Turns a tracked-changes .docx into a labelled one. */
+export interface ChangeActivityWriter {
+  /** `labels`: for each change item's `seq` (as `TrackedChangeReader` numbers them) the words of
+   * its comment and the author of its marks, or null to accept the change into the text. No
+   * other name or date is written. Throws E-DOC-001 or E-DOC-006. */
+  write(redlinePath: string, outPath: string, labels: ReadonlyMap<number, string | null>): Promise<ChangeActivityResult>;
+}
+
+/** Writes files into a folder the user chose. */
+export interface ExportFolder {
+  /** Copies a file into the folder under `name`, or "name (2)"... when it exists: nothing is
+   * overwritten. Returns the name used. Throws E-STO-003. */
+  save(folder: string, name: string, sourcePath: string): Promise<string>;
+}
+
 export interface ArtifactRef {
   /** SHA-256 of the bytes, hex. */
   readonly digest: string;
@@ -95,6 +118,8 @@ export interface ArtifactStore {
   release(scratchPath: string): Promise<void>;
   /** Writes one file into a scratch folder; returns its absolute path. */
   writeScratch(scratchPath: string, name: string, data: Uint8Array): Promise<string>;
+  /** Deletes every stored file. */
+  clear(): Promise<void>;
   /** Absolute path of a file (not yet written) inside a scratch folder. */
   scratchPath(scratchPath: string, name: string): string;
 }

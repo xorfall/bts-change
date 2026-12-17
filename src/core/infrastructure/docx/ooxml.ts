@@ -881,8 +881,8 @@ export class DocxPackage {
     const zip = new JSZip();
     for (const name of this.entries.keys()) {
       const doc = this.parsed.get(name);
-      if (doc && this.dirty.has(name)) zip.file(name, serializeXml(doc));
-      else zip.file(name, this.entries.get(name) ?? new Uint8Array());
+      if (doc && this.dirty.has(name)) zip.file(name, serializeXml(doc), { createFolders: false });
+      else zip.file(name, this.entries.get(name) ?? new Uint8Array(), { createFolders: false });
     }
     return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
   }

@@ -21,9 +21,10 @@ const ui = getLogger('ui');
 
 type Handlers = { [M in Method]: (...args: never[]) => Promise<Answers[M]> | Answers[M] };
 
-/** For offscreen pictures only: answers the file picker without a dialog. */
+/** For offscreen pictures only: answers the file and folder pickers without a dialog. */
 export interface IpcOptions {
   readonly pickFileFor?: (() => string | null) | undefined;
+  readonly pickFolderFor?: (() => string | null) | undefined;
 }
 
 export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: () => string[], options: IpcOptions = {}): void => {
@@ -58,7 +59,9 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
     },
     previewReviewImport: (token: string, options: never) => core.previewReviewImport(token, options),
     importReview: (token: string, options: never) => core.importReview(token, options),
-    findCommitCandidates: (key: string, search: never) => core.findCommitCandidates(key, search),
+    lookInActivity: (key: string) => core.lookInActivity(key),
+    readPastedLinks: (key: string, text: string) => core.readPastedLinks(key, text),
+    searchCodeHost: (key: string, search: never) => core.searchCodeHost(key, search),
     linkCommit: async (key: string, repo: never, commitId: string, score: number | null, reasons: never) => {
       await core.linkCommit(key, repo, commitId, score, reasons);
       return null;
@@ -66,6 +69,28 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
     unlinkCommit: async (key: string, repo: string, commitId: string) => {
       await core.unlinkCommit(key, repo, commitId);
       return null;
+    },
+    storeCounts: () => core.storeCounts(),
+    reset: () => core.reset(),
+    exportList: () => core.exportList(),
+    startExport: async (ids: string[]) => {
+      let folder: string | null;
+      if (options.pickFolderFor) folder = options.pickFolderFor();
+      else {
+        const window = BrowserWindow.getFocusedWindow();
+        const dialogOptions = { title: 'Export change activity to', buttonLabel: 'Export here', properties: ['openDirectory' as const, 'createDirectory' as const] };
+        const choice = window ? await dialog.showOpenDialog(window, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
+        folder = choice.canceled ? null : choice.filePaths[0] ?? null;
+      }
+      return folder ? core.startExport(ids, folder) : null;
+    },
+    exportResult: (id: number) => core.exportResult(id),
+    openExportFolder: async (id: number) => {
+      const result = core.exportResult(id);
+      if (!result) throw new AppError('E-APP-404', `export ${id}`);
+      const problem = await shell.openPath(result.folder);
+      if (problem) throw new AppError('E-APP-500', `the folder could not be opened: ${problem}`);
+      return { opened: result.folder };
     },
     diagnostics: (query: string) => core.diagnostics(query),
     environment: () => core.environment(),

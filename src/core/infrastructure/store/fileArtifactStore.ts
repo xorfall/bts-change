@@ -68,6 +68,14 @@ export class FileArtifactStore implements ArtifactStore {
     return target;
   }
 
+  async clear(): Promise<void> {
+    try {
+      for (const folder of ['artifacts', 'scratch']) await rm(path.join(this.root, folder), { recursive: true, force: true });
+    } catch (error) {
+      throw new AppError('E-STO-001', `cannot delete the stored documents: ${(error as Error).message}`, {}, { cause: error });
+    }
+  }
+
   /** Copies an artifact out to a path the user chose (Save as...). */
   async exportTo(ref: ArtifactRef, target: string): Promise<void> {
     await copyFile(this.pathOf(ref), target);

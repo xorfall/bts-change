@@ -45,6 +45,8 @@ export interface FindingListQuery {
   readonly docTypes?: readonly string[] | undefined;
   readonly statuses?: readonly string[] | undefined;
   readonly synced?: 'all' | 'synced' | 'unsynced' | undefined;
+  /** 'without': synced and no commit linked (by the tracker or by hand). */
+  readonly commits?: 'all' | 'with' | 'without' | undefined;
   readonly documentState?: DocumentState | 'all' | undefined;
   readonly sort?: 'updated' | 'key' | 'item' | undefined;
 }
@@ -61,10 +63,9 @@ export interface FindingList {
 export interface CommitView extends Commit {
   /** Files that are documents under the settings' filter. */
   readonly documentPaths: readonly string[];
-  /** Who linked it: the tracker's development panel, sync from a link in the finding's
-   * messages, or the user by hand. */
-  readonly linkedBy: 'tracker' | 'message' | 'manual';
-  /** For a link not made by the tracker: why (the message that named it, the ranking reasons). */
+  /** Who linked it: the tracker's development panel, or the user in Find commits. */
+  readonly linkedBy: 'tracker' | 'manual';
+  /** For a link made by the user: why it was offered (the message that named it, the ranking reasons). */
   readonly linkReasons: readonly { readonly points: number; readonly words: string }[];
 }
 

@@ -24,10 +24,11 @@ import { AppError } from './errors.ts';
 import { configureLogging, getLogger, LEVELS, type LevelName, type Sink } from './observability/log.ts';
 import { consoleSink, JsonlSink, RingSink, SqliteLogSink } from './observability/sinks.ts';
 import { BitbucketServer } from './infrastructure/codehost/index.ts';
-import { DocxTrackedChangeReader, makeEmptyBase, OpenXmlRedlineEngine, WordRedlineEngine } from './infrastructure/docx/index.ts';
+import { DocxChangeActivityWriter, DocxTrackedChangeReader, makeEmptyBase, OpenXmlRedlineEngine, WordRedlineEngine } from './infrastructure/docx/index.ts';
 import { HttpClient, type HttpAuth } from './infrastructure/http/httpClient.ts';
 import { NodeTransport, type HttpTransport } from './infrastructure/http/transport.ts';
 import { LogDiagnostics } from './infrastructure/logDiagnostics.ts';
+import { DiskExportFolder } from './infrastructure/store/exportFolder.ts';
 import { FileArtifactStore } from './infrastructure/store/fileArtifactStore.ts';
 import { SqliteFindingStore } from './infrastructure/store/sqliteStore.ts';
 import { FileSecretStore, JsonSettingsRepository, type SecretCipher } from './infrastructure/settingsFiles.ts';
@@ -128,6 +129,8 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
     // Merged cells are NOT filled: a merged No cell spans the rows of one item, and the review
     // parser joins the rows below a number into that item.
     workbooks: { read: async (bytes) => (await readWorkbook(bytes)).sheets.map((s) => ({ name: s.name, hidden: s.hidden, rows: s.rows })) },
+    activityWriter: new DocxChangeActivityWriter(),
+    exportFolder: new DiskExportFolder(),
     empty: { emptyOf: (bytes) => makeEmptyBase(bytes) },
     clock: { nowIso: () => new Date().toISOString() },
     diagnostics: new LogDiagnostics(path.join(logsDir, 'logs.sqlite'), logsDir, flushLogs),

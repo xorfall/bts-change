@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildDocumentChanges, type DocumentDeps } from '../../../src/core/application/buildDocumentChanges.ts';
+import { lookInActivity, readPastedLinks } from '../../../src/core/application/commitLinks.ts';
 import { discoverFindings } from '../../../src/core/application/discoverFindings.ts';
 import type { DocumentChangeRecord, FindingStore } from '../../../src/core/application/findingStore.ts';
 import { JobRunner } from '../../../src/core/application/jobs.ts';
@@ -37,7 +38,6 @@ const memoryStore = (commits: Commit[] = []) => {
     documentChange: (id: number) => ({ ...saved.documents[id - 1], id }),
     findingDetail: () => null,
     knownRepos: () => [],
-    saveMessageLinks: () => undefined,
   } as unknown as FindingStore;
   return { store, saved };
 };
@@ -46,6 +46,7 @@ const artifacts: ArtifactStore = {
   put: async (data, suffix) => ({ digest: 'a'.repeat(64), size: data.byteLength, suffix }),
   putFile: async (_p, suffix) => ({ digest: 'b'.repeat(64), size: 1, suffix }),
   pathOf: () => '/tmp/x',
+  clear: async () => undefined,
   scratch: async () => '/tmp/scratch',
   release: async () => undefined,
   writeScratch: async (_s, name) => `/tmp/scratch/${name}`,
@@ -134,49 +135,57 @@ describe('syncFinding', () => {
   });
 });
 
-describe('syncFinding and the links in the messages', () => {
+describe('links in the messages', () => {
   const BASE = 'https://code.example.test';
   const linkTo = (id: string): string => `${BASE}/projects/DOC/repos/documents/commits/${id}`;
   const setup = (comments: string[]) => {
-    const settingsWithHost: Settings = { ...settings(), codeHost: { ...settings().codeHost, baseUrl: BASE } };
-    const saved: { links: { commit: Commit }[] } = { links: [] };
-    const { store } = memoryStore();
+    const withHost: Settings = { ...settings(), codeHost: { ...settings().codeHost, baseUrl: BASE } };
+    const { store, saved } = memoryStore();
     const detail = {
       finding: { descriptionRaw: '', reporter: null, created: '2026-11-01T00:00:00.000Z' },
       activities: comments.map((body, i) => ({ kind: 'comment', sourceId: String(i), author: 'Alex Doe', created: '2026-11-02T00:00:00.000Z', body, changes: [], timeSpentSeconds: null })),
     };
+    const links: string[] = [];
     Object.assign(store, {
       findingDetail: () => detail,
       knownRepos: () => [repo],
-      saveMessageLinks: (_k: string, links: { commit: Commit }[]) => { saved.links = links; },
+      linkedCommitOwners: () => new Map(),
+      findingFacts: () => [{ key: 'DEMO-1', summary: '', docType: 'ABC', items: [12, 13], status: '', url: '', syncedAt: '1', created: '2026-11-01T00:00:00.000Z', updated: null, people: [], commitCount: 0, documentState: 'none' }],
+      linkCommit: (_k: string, c: Commit) => { links.push(c.id); },
     });
-    const tracker = {
-      finding: async () => ({ key: 'DEMO-1', id: '1', summary: 'Sample Review ABC//AI-12, 13', descriptionRaw: '' } as unknown as Finding),
-      activities: async () => [],
-      development: async (): Promise<Development> => ({ commits: [], pullRequests: [], branches: [], problems: [] }),
-    } as unknown as IssueTracker;
     const host = codeHost({ commit: async (_r, id) => commit(id, '1', 'x', 'MODIFY', { files: [], filesComplete: false, parents: ['p'] }) });
-    return { run: () => syncFinding({ tracker, codeHost: host, store, clock }, settingsWithHost, 'DEMO-1'), saved };
+    return { deps: { codeHost: host, store, clock }, settings: withHost, links, saved };
   };
 
-  it('should link a commit named in a comment by itself', async () => {
+  it('should offer a commit named in a comment as clear and link nothing by itself', async () => {
     // Arrange
-    const { run, saved } = setup([`AI-12 düzeltildi: ${linkTo('aaaaaaa1')}`]);
+    const { deps: d, settings: s, links } = setup([`AI-12 düzeltildi: ${linkTo('aaaaaaa1')}`]);
     // Act
-    const result = await run();
+    const result = await lookInActivity(d, s, 'DEMO-1');
     // Assert
-    expect(result.fromMessages).toBe(1);
-    expect(saved.links.map((l) => [l.commit.id, l.commit.filesComplete])).toEqual([['aaaaaaa1', true]]);
+    expect(result.links.map((l) => [l.commitIds, l.clear])).toEqual([[['aaaaaaa1'], true]]);
+    expect(result.candidates[0]).toMatchObject({ commit: { id: 'aaaaaaa1' } });
+    expect(result.messages).toBe(2);
+    expect(links).toEqual([]);
   });
 
-  it('should leave a link whose line names only another finding\'s items to Find commits', async () => {
+  it('should not call a link clear when its line names only another finding\'s items', async () => {
     // Arrange
-    const { run, saved } = setup([`AI-40 için: ${linkTo('aaaaaaa2')}`]);
+    const { deps: d, settings: s } = setup([`AI-40 için: ${linkTo('aaaaaaa2')}`]);
     // Act
-    const result = await run();
+    const result = await lookInActivity(d, s, 'DEMO-1');
     // Assert
-    expect(result.fromMessages).toBe(0);
-    expect(saved.links).toEqual([]);
+    expect(result.links[0]?.clear).toBe(false);
+  });
+
+  it('should read the links of a pasted text, and none of another server', async () => {
+    // Arrange
+    const { deps: d, settings: s } = setup([]);
+    // Act
+    const result = await readPastedLinks(d, s, 'DEMO-1', `AI-40 ${linkTo('aaaaaaa3')}\nhttps://other.example.test/projects/DOC/repos/documents/commits/bbbbbbb1`);
+    // Assert
+    expect(result.links.map((l) => [l.source.kind, l.commitIds, l.clear])).toEqual([['pasted', ['aaaaaaa3'], true]]);
+    expect(result.baseUrl).toBe(BASE);
   });
 });
 

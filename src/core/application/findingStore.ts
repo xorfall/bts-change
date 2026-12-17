@@ -86,6 +86,14 @@ export interface ManualLink {
   readonly reasons: readonly CandidateReason[];
 }
 
+export interface StoreCounts {
+  readonly findings: number;
+  readonly reviewImports: number;
+  readonly reviewItems: number;
+  readonly linkedByHand: number;
+  readonly documentChanges: number;
+}
+
 export interface DocumentChangeRecord {
   readonly findingKey: string;
   readonly repoKey: string;
@@ -140,10 +148,8 @@ export interface FindingStore {
 
   /** Links a commit by hand; the commit row is stored or completed first. */
   linkCommit(key: string, commit: Commit, linkedAt: string, score: number | null, reasons: readonly CandidateReason[]): void;
-  /** Removes a link made by hand; a link made from the messages is remembered as dismissed. */
+  /** Removes a link made by hand. */
   unlinkCommit(key: string, repoKey: string, commitId: string): void;
-  /** Replaces the commits sync linked from the finding's messages (dismissed ones stay out). */
-  saveMessageLinks(key: string, links: readonly { readonly commit: Commit; readonly reasons: readonly CandidateReason[] }[], at: string): void;
   manualLinks(key: string): ManualLink[];
   /** Every commit linked to any finding (tracker or by hand): commit id -> finding keys. */
   linkedCommitOwners(): Map<string, string[]>;
@@ -151,5 +157,9 @@ export interface FindingStore {
   knownRepos(): RepoRef[];
   /** Document paths compared for findings of each document type. */
   documentPathsByType(): Map<string, string[]>;
+  /** How much work is stored, said before a reset. */
+  counts(): StoreCounts;
+  /** Deletes every finding, review import and all that belongs to them. Cannot be undone. */
+  clearAll(): void;
   close(): void;
 }

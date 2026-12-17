@@ -3,13 +3,14 @@
  * servers: import, match, re-import with changes, candidate search, link, unlink.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CoreService } from '../../src/core/application/coreService.ts';
 import type { JobView } from '../../src/core/application/jobs.ts';
 import { composeCore, type ComposedCore } from '../../src/core/composition.ts';
+import { readTrackedChanges } from '../../src/core/infrastructure/docx/index.ts';
 import { plainCipher } from '../../src/core/infrastructure/settingsFiles.ts';
 import { sampleReview, SAMPLE_REVIEW_FILE } from '../../tools/fake-remote/sampleReview.ts';
 import { startFakeRemote } from '../../tools/fake-remote/server.ts';
@@ -136,7 +137,7 @@ describe('commits linked by hand', () => {
     // Arrange
     const foreign = core.findingDetail('DEMO-1').documents[0]?.foreignCommits[0] as string;
     // Act
-    const result = await core.findCommitCandidates('DEMO-1', {});
+    const result = await core.searchCodeHost('DEMO-1', {});
     // Assert
     const candidate = result.candidates.find((c) => c.commit.id === foreign);
     expect(candidate?.reasons.map((r) => r.words)).toContain('Changed a ABC document');
@@ -145,7 +146,7 @@ describe('commits linked by hand', () => {
 
   it('should keep a link made by hand through a sync and remove it on unlink', async () => {
     // Arrange
-    const result = await core.findCommitCandidates('DEMO-1', {});
+    const result = await core.searchCodeHost('DEMO-1', {});
     const candidate = result.candidates[0];
     if (!candidate) throw new Error('no candidate');
     // Act
@@ -169,29 +170,107 @@ describe('commits linked by hand', () => {
 });
 
 describe('code host links written in the messages', () => {
-  it('should follow a commit link of a comment and propose it, lowered when it names another finding\'s item', async () => {
+  it('should follow a commit link of a comment, lowered when it names another finding\'s item', async () => {
     // Arrange
     const foreign = core.findingDetail('DEMO-1').documents[0]?.foreignCommits[0] as string;
     // Act
-    const result = await core.findCommitCandidates('DEMO-1', {});
+    const result = await core.lookInActivity('DEMO-1');
     // Assert
-    const link = result.named.find((l) => l.kind === 'commit');
-    expect(link).toMatchObject({ commitIds: [foreign], items: [40], itemsOnLine: true, problem: null, source: { kind: 'comment' } });
-    expect(result.named.some((l) => l.url.includes('example.org'))).toBe(false);
+    const link = result.links.find((l) => l.kind === 'commit');
+    expect(link).toMatchObject({ commitIds: [foreign], items: [40], itemsOnLine: true, problem: null, clear: false, source: { kind: 'comment' } });
+    expect(result.links.some((l) => l.url.includes('example.org'))).toBe(false);
     expect(result.candidates[0]?.commit.id).toBe(foreign);
     expect(result.candidates[0]?.reasons.map((r) => r.words)).toEqual(expect.arrayContaining([expect.stringMatching(/^Named in a comment by /), 'The message names AI-40, not items of DEMO-1']));
-    // Sync left it to Find commits: a link naming only another finding's item is not linked by itself.
-    expect(core.findingDetail('DEMO-1').commits.some((c) => c.id === foreign)).toBe(false);
+    expect(core.findingDetail('DEMO-1').commits.every((c) => c.linkedBy === 'tracker')).toBe(true);
   });
 
   it('should follow a pull request link and a branch link', async () => {
     // Arrange / Act
-    const pr = await core.findCommitCandidates('DEMO-3', {});
-    const branch = await core.findCommitCandidates('DEMO-2', {});
+    const pr = await core.lookInActivity('DEMO-3');
+    const branch = await core.lookInActivity('DEMO-2');
     // Assert
-    expect(pr.named[0]).toMatchObject({ kind: 'pull_request', prNumber: 2, items: [7, 8] });
-    expect(pr.named[0]?.commitIds.length).toBeGreaterThan(0);
-    expect(branch.named[0]).toMatchObject({ kind: 'branch', branch: 'feature/DEMO-2-def' });
-    expect(branch.named[0]?.problem ?? branch.named[0]?.commitIds.length).toBeTruthy();
+    expect(pr.links[0]).toMatchObject({ kind: 'pull_request', prNumber: 2, items: [7, 8], clear: true });
+    expect(branch.links[0]).toMatchObject({ kind: 'branch', branch: 'feature/DEMO-2-def', clear: false });
+  });
+
+  it('should follow a pasted link', async () => {
+    // Arrange
+    const foreign = core.findingDetail('DEMO-1').documents[0]?.foreignCommits[0] as string;
+    // Act
+    const result = await core.readPastedLinks('DEMO-1', `${remote.bitbucketUrl}/projects/DOC/repos/documents/commits/${foreign}`);
+    // Assert
+    expect(result.candidates.map((c) => c.commit.id)).toEqual([foreign]);
+    expect(result.links[0]).toMatchObject({ clear: true, source: { kind: 'pasted' } });
+  });
+});
+
+describe('exporting change activity', () => {
+  const exportTo = async (ids: string[]) => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'bts-change-export-'));
+    const job = await finish(() => core.startExport(ids, folder));
+    return { folder, job, result: core.exportResult(job.id) };
+  };
+
+  it('should list the compared documents with their items and the findings without one', () => {
+    // Arrange / Act
+    const list = core.exportList();
+    // Assert
+    expect(list.documents.map((d) => [d.name, d.items])).toEqual([['ABC.docx', [12, 13]], ['DEF.docx', [4]], ['GHI.docx', [7, 8, 9]]]);
+    expect(list.documents.every((d) => d.stale.length === 0)).toBe(true);
+  });
+
+  it('should comment each change with its item and leave other work unmarked', async () => {
+    // Arrange
+    const id = core.exportList().documents.find((d) => d.name === 'ABC.docx')?.id as string;
+    // Act
+    const { folder, job, result } = await exportTo([id]);
+    // Assert
+    expect(job.state).toBe('done');
+    expect(result?.files).toHaveLength(1);
+    expect(result?.files[0]).toMatchObject({ file: 'ABC - change activity.docx', error: null, items: [12, 13], without: [], untied: 0, otherWork: 1 });
+    const bytes = new Uint8Array(readFileSync(path.join(folder, 'ABC - change activity.docx')));
+    const items = await readTrackedChanges(bytes);
+    expect(new Set(items.flatMap((i) => i.authors))).toEqual(new Set(['AI-12', 'AI-13']));
+    expect(items.filter((i) => i.location.includes('2.1 Inputs')).every((i) => i.authors.join() === 'AI-12')).toBe(true);
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('should save beside an existing file instead of over it', async () => {
+    // Arrange
+    const id = core.exportList().documents.find((d) => d.name === 'GHI.docx')?.id as string;
+    const { folder } = await exportTo([id]);
+    // Act
+    const again = await finish(() => core.startExport([id], folder));
+    // Assert
+    expect(core.exportResult(again.id)?.files[0]?.file).toBe('GHI - change activity (2).docx');
+    rmSync(folder, { recursive: true, force: true });
+  });
+});
+
+describe('filters and reset', () => {
+  it('should list only synced findings without a commit', () => {
+    // Arrange / Act
+    const rows = core.listFindings({ commits: 'without' }).rows;
+    // Assert
+    expect(rows.every((r) => r.syncedAt !== null && r.commitCount === 0)).toBe(true);
+    expect(rows.length + core.listFindings({ commits: 'with' }).rows.length).toBe(core.listFindings({}).total);
+  });
+
+  it('should delete findings, review items and files but keep the settings', async () => {
+    // Arrange
+    const before = core.storeCounts();
+    // Act
+    const deleted = await core.reset();
+    // Assert
+    expect(deleted).toEqual(before);
+    expect(before.findings).toBeGreaterThan(0);
+    expect(core.storeCounts()).toEqual({ findings: 0, reviewImports: 0, reviewItems: 0, linkedByHand: 0, documentChanges: 0 });
+    expect(core.aiList()).toMatchObject({ rows: [], imports: [] });
+    expect(core.listFindings({}).lastDiscovery).toBeNull();
+    expect(existsSync(path.join(dataDir, 'artifacts'))).toBe(false);
+    expect((await core.settingsView()).settings.titlePattern.prefix).toBe('Sample Review');
+    const again = await finish(() => core.startJob({ kind: 'refresh', keys: [] }));
+    expect(again.state).toBe('done');
+    expect(core.exportList().documents).toHaveLength(3);
   });
 });

@@ -14,8 +14,9 @@
 
 import { z } from 'zod';
 import type { ConnectionReport, SettingsView } from '../core/application/coreService.ts';
-import type { CandidateResult } from '../core/application/commitLinks.ts';
-import type { ReviewImportSummary, SkippedHit } from '../core/application/findingStore.ts';
+import type { CandidateResult, NamedResult } from '../core/application/commitLinks.ts';
+import type { ExportList, ExportResult } from '../core/application/exportActivity.ts';
+import type { ReviewImportSummary, SkippedHit, StoreCounts } from '../core/application/findingStore.ts';
 import type { ReviewImportPreview } from '../core/application/reviewImport.ts';
 import type { Citation, ReviewList, ReviewRow } from '../core/application/reviewList.ts';
 import type { AiFocus, AiList, AiRow, MatchedChange } from '../core/application/aiView.ts';
@@ -30,6 +31,7 @@ export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok
 const artifactRef = z.object({ digest: z.string().regex(/^[0-9a-f]{64}$/), size: z.number().int().nonnegative(), suffix: z.string().regex(/^\.[a-z0-9]{1,8}$/i) });
 const repoRef = z.object({ projectKey: z.string().min(1), slug: z.string().min(1), name: z.string(), url: z.string() });
 const issueKey = z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/);
+const jobId = z.number().int().positive();
 const secretValue = z.string().max(4096).nullable().optional();
 const fieldIndex = z.number().int().min(0).max(16_383).nullable();
 const importOptions = z.object({
@@ -57,6 +59,7 @@ export const REQUESTS = {
     docTypes: z.array(z.string()).max(50).optional(),
     statuses: z.array(z.string()).max(50).optional(),
     synced: z.enum(['all', 'synced', 'unsynced']).optional(),
+    commits: z.enum(['all', 'with', 'without']).optional(),
     documentState: z.enum(['all', 'none', 'ready', 'partial', 'failed']).optional(),
     sort: z.enum(['updated', 'key', 'item']).optional(),
   })]),
@@ -76,13 +79,22 @@ export const REQUESTS = {
   pickReviewFile: z.tuple([]),
   previewReviewImport: z.tuple([z.string().uuid(), importOptions]),
   importReview: z.tuple([z.string().uuid(), importOptions]),
-  findCommitCandidates: z.tuple([issueKey, z.object({
+  lookInActivity: z.tuple([issueKey]),
+  readPastedLinks: z.tuple([issueKey, z.string().max(20_000)]),
+  searchCodeHost: z.tuple([issueKey, z.object({
     repos: z.array(z.string().max(200)).max(100).optional(),
     path: z.string().max(1000).nullable().optional(),
     lookBackDays: z.number().int().min(0).max(3650).optional(),
   }).strict()]),
   linkCommit: z.tuple([issueKey, repoRef, z.string().regex(/^[0-9a-f]{7,64}$/i), z.number().int().nullable(), z.array(reason).max(50)]),
   unlinkCommit: z.tuple([issueKey, z.string().max(200), z.string().regex(/^[0-9a-f]{7,64}$/i)]),
+  storeCounts: z.tuple([]),
+  reset: z.tuple([]),
+  exportList: z.tuple([]),
+  /** Asks for the folder (a system dialog), then starts the job; null when cancelled. */
+  startExport: z.tuple([z.array(z.string().min(3).max(2000)).min(1).max(500)]),
+  exportResult: z.tuple([jobId]),
+  openExportFolder: z.tuple([jobId]),
   diagnostics: z.tuple([z.string().max(2000)]),
   environment: z.tuple([]),
   recentLogs: z.tuple([z.number().int().min(1).max(2000)]),
@@ -122,9 +134,17 @@ export interface Answers {
   pickReviewFile: { readonly token: string; readonly fileName: string } | null;
   previewReviewImport: ReviewImportPreview;
   importReview: ReviewImportSummary;
-  findCommitCandidates: CandidateResult;
+  lookInActivity: NamedResult;
+  readPastedLinks: NamedResult;
+  searchCodeHost: CandidateResult;
   linkCommit: null;
   unlinkCommit: null;
+  storeCounts: StoreCounts;
+  reset: StoreCounts;
+  exportList: ExportList;
+  startExport: JobView | null;
+  exportResult: ExportResult | null;
+  openExportFolder: { readonly opened: string };
   diagnostics: QueryResult;
   environment: Record<string, unknown>;
   recentLogs: readonly RecentLog[];
@@ -147,5 +167,6 @@ export interface BtsBridge {
 }
 
 export type { AiFocus, AiList, AiRow, MatchedChange };
+export type { ExportList, ExportResult, NamedResult, StoreCounts };
 export type { CandidateResult, Citation, ReviewImportPreview, ReviewImportSummary, ReviewList, ReviewRow, SkippedHit };
 export type { Activity, ChangeItem, CommitView, ConnectionReport, DocumentChangeView, ErrorView, FindingDetail, FindingList, FindingRow, JobView, PullRequest, QueryResult, Segment, SettingsView };

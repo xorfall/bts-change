@@ -8,6 +8,9 @@
  *
  * A failure of step 3 for one commit does not lose steps 1–2: it is logged with its code,
  * kept as a development problem, and the sync reports it.
+ *
+ * Sync links only what the tracker's development panel lists. Links written in the messages are
+ * offered by Find commits (commitLinks.ts) and linked only when the user presses Link.
  */
 
 import type { Commit, Development } from '../domain/models.ts';
@@ -16,8 +19,6 @@ import { matchTitle } from '../domain/titlePattern.ts';
 import { asAppError } from '../errors.ts';
 import { currentRef, getLogger, withBaggage } from '../observability/log.ts';
 import { titlePatternOf } from './discoverFindings.ts';
-import { autoLinkable, reasonsOfLink, resolveNamedLinks } from './messageCommits.ts';
-import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { FindingStore } from './findingStore.ts';
 import type { Clock, CodeHost, IssueTracker } from './ports.ts';
 import type { Settings } from './settings.ts';
@@ -36,8 +37,6 @@ export interface SyncResult {
   readonly activities: number;
   readonly commits: number;
   readonly pullRequests: number;
-  /** Commits linked from links written in the finding's messages. */
-  readonly fromMessages: number;
   readonly problems: readonly string[];
   readonly ref: string | null;
 }
@@ -60,12 +59,8 @@ export const syncFinding = (deps: SyncDeps, settings: Settings, key: string): Pr
     const full: Development = { ...development, commits: completed.commits, problems };
     deps.store.saveDevelopment(key, full, deps.clock.nowIso());
 
-    // Deterministic, like the development panel: commits and pull requests linked in the messages.
-    const fromMessages = await linkFromMessages(deps, settings, key, finding.title?.items ?? [], new Set(full.commits.map((c) => c.id)));
-    problems.push(...fromMessages.problems);
-
-    sp.note({ activities: activities.length, commits: full.commits.length, pullRequests: full.pullRequests.length, fromMessages: fromMessages.linked, problems: problems.length });
-    return { key, activities: activities.length, commits: full.commits.length, pullRequests: full.pullRequests.length, fromMessages: fromMessages.linked, problems, ref: currentRef() };
+    sp.note({ activities: activities.length, commits: full.commits.length, pullRequests: full.pullRequests.length, problems: problems.length });
+    return { key, activities: activities.length, commits: full.commits.length, pullRequests: full.pullRequests.length, problems, ref: currentRef() };
   }));
 
 const completeCommits = async (codeHost: CodeHost, commits: readonly Commit[]): Promise<{ commits: Commit[]; problems: string[] }> => {
@@ -88,36 +83,4 @@ const completeCommits = async (codeHost: CodeHost, commits: readonly Commit[]): 
     }
   }
   return { commits: out, problems };
-};
-
-/** Follows the code host links of the finding's messages and links the deterministic ones. */
-const linkFromMessages = async (deps: SyncDeps, settings: Settings, key: string, items: readonly number[], tracker: ReadonlySet<string>): Promise<{ linked: number; problems: string[] }> => {
-  const { links, commits } = await resolveNamedLinks(deps, settings, key, deps.store.knownRepos(), null);
-  const problems = links.filter((l) => l.problem).map((l) => `Link in ${l.source.kind === 'description' ? 'the description' : `a ${l.source.kind} by ${l.source.author ?? 'someone'}`}: ${l.problem}`);
-  const chosen = new Map<string, { commit: Commit; reasons: CandidateReason[] }>();
-  for (const link of links) {
-    if (!autoLinkable(link, items)) {
-      if (link.commitIds.length) log.info('sync.message_link_left', 'A link in the messages is left to Find commits', { url: link.url, kind: link.kind, items: link.items });
-      continue;
-    }
-    for (const id of link.commitIds) {
-      const commit = commits.get(id);
-      if (!commit || tracker.has(id)) continue;
-      const prior = chosen.get(id);
-      chosen.set(id, { commit, reasons: [...(prior?.reasons ?? []), ...reasonsOfLink(link, items, settings.titlePattern.itemPrefix, key)] });
-    }
-  }
-  const complete: { commit: Commit; reasons: CandidateReason[] }[] = [];
-  for (const entry of chosen.values()) {
-    try {
-      const files = entry.commit.filesComplete ? entry.commit.files : await deps.codeHost.changes(entry.commit.repo, entry.commit.id);
-      complete.push({ commit: { ...entry.commit, files, filesComplete: true }, reasons: entry.reasons });
-    } catch (error) {
-      const app = asAppError(error);
-      problems.push(`Commit ${entry.commit.displayId} named in the messages: ${app.spec.title} (${app.code})`);
-    }
-  }
-  deps.store.saveMessageLinks(key, complete, deps.clock.nowIso());
-  if (complete.length) log.info('sync.message_links', 'Commits linked from the messages', { key, commits: complete.map((c) => c.commit.displayId) });
-  return { linked: complete.length, problems };
 };

@@ -15,7 +15,7 @@ import { getLogger, trace } from '../observability/log.ts';
 const log = getLogger('jobs');
 const KEPT_JOBS = 50;
 
-export const JOB_KINDS = ['discover', 'sync', 'compare', 'refresh'] as const;
+export const JOB_KINDS = ['discover', 'sync', 'compare', 'refresh', 'export'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 export interface JobItemFailure {

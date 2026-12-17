@@ -25,7 +25,7 @@ import {
 } from '../../domain/models.ts';
 import { acceptsDocument, type DocumentFilter } from '../../domain/ranges.ts';
 import type {
-  DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem,
+  DiscoveryRecord, DocumentChangeRecord, FindingFacts, FindingStore, ManualLink, ReviewImportRecord, ReviewImportSummary, SkippedHit, StoredReviewItem, StoreCounts,
 } from '../../application/findingStore.ts';
 import type { CandidateReason } from '../../domain/commitCandidates.ts';
 import { documentKeyOf, type ReviewPart } from '../../domain/reviewItems.ts';
@@ -37,6 +37,12 @@ type Row = Record<string, SQLInputValue>;
 /** Stored for a review item whose type was not read; '' marks rows written before types were
  * read per row (they take their import's type). */
 const UNKNOWN_TYPE = '?';
+
+/** Every table `clearAll` empties: all of them (settings and logs live elsewhere). */
+const WORK_TABLES = [
+  'change_item', 'document_change', 'finding_commit', 'finding_pull_request', 'manual_link', 'activity', 'commit_', 'pull_request', 'repo',
+  'finding', 'discovery', 'review_item', 'review_import',
+] as const;
 
 const json = (value: unknown): string => JSON.stringify(value ?? null);
 const parse = <T>(value: unknown, fallback: T): T => {
@@ -103,6 +109,21 @@ export class SqliteFindingStore implements FindingStore {
 
   close(): void {
     this.db.close();
+  }
+
+  counts(): StoreCounts {
+    return this.read(() => {
+      const n = (table: string): number => Number((this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as Row).n);
+      return { findings: n('finding'), reviewImports: n('review_import'), reviewItems: n('review_item'), linkedByHand: n('manual_link'), documentChanges: n('document_change') };
+    });
+  }
+
+  clearAll(): void {
+    this.tx(() => {
+      // Children first: the foreign keys hold while the tables empty.
+      for (const table of WORK_TABLES) this.db.exec(`DELETE FROM ${table}`);
+    });
+    this.read(() => this.db.exec('VACUUM')); // gives the space back; not allowed inside a transaction
   }
 
   // ---------------------------------------------------------------- writes
@@ -249,10 +270,10 @@ export class SqliteFindingStore implements FindingStore {
     return this.db.prepare(`
       SELECT c.*, r.project_key, r.slug, r.name AS repo_name, r.url AS repo_url,
         CASE WHEN EXISTS (SELECT 1 FROM finding_commit fc WHERE fc.finding_key = l.finding_key AND fc.repo_key = l.repo_key AND fc.commit_id = l.commit_id)
-          THEN 'tracker' ELSE m.source END AS linked_by,
+          THEN 'tracker' ELSE 'manual' END AS linked_by,
         m.reasons AS link_reasons
       FROM (SELECT finding_key, repo_key, commit_id FROM finding_commit WHERE finding_key = ?
-            UNION SELECT finding_key, repo_key, commit_id FROM manual_link WHERE finding_key = ? AND source <> 'dismissed') l
+            UNION SELECT finding_key, repo_key, commit_id FROM manual_link WHERE finding_key = ?) l
       JOIN commit_ c ON c.repo_key = l.repo_key AND c.id = l.commit_id
       JOIN repo r ON r.key = c.repo_key
       LEFT JOIN manual_link m ON m.finding_key = l.finding_key AND m.repo_key = l.repo_key AND m.commit_id = l.commit_id
@@ -323,15 +344,19 @@ export class SqliteFindingStore implements FindingStore {
       }
       if (query.synced === 'synced') where.push('f.synced_at IS NOT NULL');
       if (query.synced === 'unsynced') where.push('f.synced_at IS NULL');
+      // "Without commits" is said only of synced findings: before a sync it is not known.
+      if (query.commits === 'without') where.push('f.synced_at IS NOT NULL');
       const order = query.sort === 'key' ? 'f.key'
         : query.sort === 'item' ? "f.doc_type, CAST(json_extract(f.items, '$[0]') AS INTEGER), f.key"
           : 'f.updated DESC, f.key';
       const sql = `
         SELECT f.*,
-          (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key AND ml.source <> 'dismissed')) AS commit_count,
+          (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key)) AS commit_count,
           (SELECT COUNT(*) FROM finding_pull_request fp WHERE fp.finding_key = f.key) AS pr_count
         FROM finding f ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order}`;
       let rows = (this.db.prepare(sql).all(...params) as Row[]).map((r) => this.toRow(r));
+      if (query.commits === 'without') rows = rows.filter((r) => r.commitCount === 0);
+      if (query.commits === 'with') rows = rows.filter((r) => r.commitCount > 0);
       if (query.documentState && query.documentState !== 'all') rows = rows.filter((r) => r.documentState === query.documentState);
       const facets = (column: string): string[] => (this.db.prepare(`SELECT DISTINCT ${column} AS v FROM finding WHERE ${column} IS NOT NULL AND ${column} <> '' ORDER BY v`).all() as Row[]).map((r) => String(r.v));
       const total = Number((this.db.prepare('SELECT COUNT(*) AS n FROM finding').get() as Row).n);
@@ -350,7 +375,7 @@ export class SqliteFindingStore implements FindingStore {
     return this.read(() => {
       const r = this.db.prepare(`
         SELECT f.*,
-          (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key AND ml.source <> 'dismissed')) AS commit_count,
+          (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key)) AS commit_count,
           (SELECT COUNT(*) FROM finding_pull_request fp WHERE fp.finding_key = f.key) AS pr_count
         FROM finding f WHERE f.key = ?`).get(key) as Row | undefined;
       if (!r) return null;
@@ -375,7 +400,7 @@ export class SqliteFindingStore implements FindingStore {
         return {
           ...c,
           documentPaths: c.files.map((f) => f.path).filter((p) => acceptsDocument(filter, p)),
-          linkedBy: row.linked_by === 'manual' ? 'manual' as const : row.linked_by === 'message' ? 'message' as const : 'tracker' as const,
+          linkedBy: row.linked_by === 'manual' ? 'manual' as const : 'tracker' as const,
           linkReasons: parse<CandidateReason[]>(row.link_reasons, []),
         };
       });
@@ -489,7 +514,7 @@ export class SqliteFindingStore implements FindingStore {
   findingFacts(): FindingFacts[] {
     return this.read(() => (this.db.prepare(`
       SELECT f.*, (SELECT COUNT(*) FROM (SELECT repo_key, commit_id FROM finding_commit fc WHERE fc.finding_key = f.key
-        UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key AND ml.source <> 'dismissed')) AS commit_count
+        UNION SELECT repo_key, commit_id FROM manual_link ml WHERE ml.finding_key = f.key)) AS commit_count
       FROM finding f ORDER BY f.key`).all() as Row[]).map((r) => ({
       key: String(r.key), summary: String(r.summary), docType: str(r.doc_type), items: parse(r.items, []), status: String(r.status),
       url: String(r.url), syncedAt: str(r.synced_at), created: str(r.created), updated: str(r.updated) || null,
@@ -501,35 +526,18 @@ export class SqliteFindingStore implements FindingStore {
   linkCommit(key: string, commit: Commit, linkedAt: string, score: number | null, reasons: readonly CandidateReason[]): void {
     this.tx(() => {
       this.upsertCommit(commit);
-      this.db.prepare(`INSERT INTO manual_link(finding_key, repo_key, commit_id, linked_at, score, reasons, source) VALUES (?,?,?,?,?,?,'manual')
-        ON CONFLICT(finding_key, repo_key, commit_id) DO UPDATE SET linked_at=excluded.linked_at, score=excluded.score, reasons=excluded.reasons, source='manual'`)
+      this.db.prepare(`INSERT INTO manual_link(finding_key, repo_key, commit_id, linked_at, score, reasons) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(finding_key, repo_key, commit_id) DO UPDATE SET linked_at=excluded.linked_at, score=excluded.score, reasons=excluded.reasons`)
         .run(key, repoKey(commit.repo), commit.id, linkedAt, score, json(reasons));
     });
   }
 
   unlinkCommit(key: string, repo: string, commitId: string): void {
-    this.tx(() => {
-      // A link sync made from the messages is remembered as dismissed, so the next sync keeps it out.
-      this.db.prepare("UPDATE manual_link SET source='dismissed' WHERE finding_key=? AND repo_key=? AND commit_id=? AND source='message'").run(key, repo, commitId);
-      this.db.prepare("DELETE FROM manual_link WHERE finding_key=? AND repo_key=? AND commit_id=? AND source='manual'").run(key, repo, commitId);
-    });
-  }
-
-  saveMessageLinks(key: string, links: readonly { commit: Commit; reasons: readonly CandidateReason[] }[], at: string): void {
-    this.tx(() => {
-      this.db.prepare("DELETE FROM manual_link WHERE finding_key=? AND source='message'").run(key);
-      const dismissed = new Set((this.db.prepare("SELECT repo_key || '#' || commit_id AS k FROM manual_link WHERE finding_key=? AND source IN ('dismissed','manual')").all(key) as Row[]).map((r) => String(r.k)));
-      const insert = this.db.prepare(`INSERT INTO manual_link(finding_key, repo_key, commit_id, linked_at, score, reasons, source) VALUES (?,?,?,?,NULL,?,'message')`);
-      for (const { commit, reasons } of links) {
-        if (dismissed.has(`${repoKey(commit.repo)}#${commit.id}`)) continue;
-        this.upsertCommit(commit);
-        insert.run(key, repoKey(commit.repo), commit.id, at, json(reasons));
-      }
-    });
+    this.tx(() => this.db.prepare('DELETE FROM manual_link WHERE finding_key=? AND repo_key=? AND commit_id=?').run(key, repo, commitId));
   }
 
   manualLinks(key: string): ManualLink[] {
-    return this.read(() => (this.db.prepare("SELECT * FROM manual_link WHERE finding_key=? AND source <> 'dismissed' ORDER BY linked_at").all(key) as Row[]).map((r) => ({
+    return this.read(() => (this.db.prepare('SELECT * FROM manual_link WHERE finding_key=? ORDER BY linked_at').all(key) as Row[]).map((r) => ({
       repoKey: String(r.repo_key), commitId: String(r.commit_id), linkedAt: String(r.linked_at), score: r.score === null ? null : Number(r.score), reasons: parse(r.reasons, []),
     })));
   }
@@ -537,7 +545,7 @@ export class SqliteFindingStore implements FindingStore {
   linkedCommitOwners(): Map<string, string[]> {
     return this.read(() => {
       const owners = new Map<string, string[]>();
-      const rows = this.db.prepare("SELECT commit_id, finding_key FROM finding_commit UNION SELECT commit_id, finding_key FROM manual_link WHERE source <> 'dismissed'").all() as Row[];
+      const rows = this.db.prepare('SELECT commit_id, finding_key FROM finding_commit UNION SELECT commit_id, finding_key FROM manual_link').all() as Row[];
       for (const r of rows) owners.set(String(r.commit_id), [...(owners.get(String(r.commit_id)) ?? []), String(r.finding_key)]);
       return owners;
     });

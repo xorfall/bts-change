@@ -116,7 +116,7 @@ const fetchVersion = async (deps: DocumentDeps, repo: RepoRef, filePath: string,
   return bytes;
 };
 
-const chooseEngines = async (deps: DocumentDeps, settings: Settings): Promise<{ engines: RedlineEngine[]; notes: string[] }> => {
+const chooseEngines = async (deps: Pick<DocumentDeps, 'engines'>, settings: Settings): Promise<{ engines: RedlineEngine[]; notes: string[] }> => {
   const byName = new Map(deps.engines.map((e) => [e.name, e]));
   const word = byName.get('word');
   const builtIn = byName.get('openxml');
@@ -132,6 +132,24 @@ const chooseEngines = async (deps: DocumentDeps, settings: Settings): Promise<{ 
   }
   if (!order.length) throw new AppError('E-DOC-004', notes.join(' ') || 'no engine configured');
   return { engines: order, notes };
+};
+
+/** Writes the redline with the chosen engine, or with the next allowed one when it fails. */
+export const writeRedline = async (deps: Pick<DocumentDeps, 'engines'>, settings: Settings, basePath: string, headPath: string, outPath: string): Promise<{ engine: string; notes: string[] }> => {
+  const { engines, notes } = await chooseEngines(deps, settings);
+  for (const [index, engine] of engines.entries()) {
+    try {
+      await engine.compare(basePath, headPath, outPath, settings.compare.author);
+      return { engine: engine.name, notes };
+    } catch (error) {
+      const app = asAppError(error);
+      const next = engines[index + 1];
+      if (!next) throw error;
+      log.warn('compare_document.fallback', `${engine.name} failed; trying ${next.name}`, { detail: app.detail }, app.code);
+      notes.push(`${engine.name === 'word' ? 'Word' : engine.name} failed (${app.code}); ${next.name === 'openxml' ? 'built-in engine' : next.name} used.`);
+    }
+  }
+  throw new AppError('E-DOC-004', 'no engine configured');
 };
 
 const compareOne = async (deps: DocumentDeps, settings: Settings, key: string, range: ResolvedRange): Promise<DocumentChangeRecord> => {
@@ -158,26 +176,12 @@ const compareOne = async (deps: DocumentDeps, settings: Settings, key: string, r
       const headPath = await deps.artifacts.writeScratch(scratch, 'head.docx', headBytes);
       const outPath = deps.artifacts.scratchPath(scratch, 'redline.docx');
 
-      const { engines, notes } = await chooseEngines(deps, settings);
-      let used: RedlineEngine | null = null;
-      for (const engine of engines) {
-        try {
-          await engine.compare(basePath, headPath, outPath, settings.compare.author);
-          used = engine;
-          break;
-        } catch (error) {
-          const app = asAppError(error);
-          const next = engines[engines.indexOf(engine) + 1];
-          if (!next) throw error;
-          log.warn('compare_document.fallback', `${engine.name} failed; trying ${next.name}`, { detail: app.detail }, app.code);
-          notes.push(`${engine.name === 'word' ? 'Word' : engine.name} failed (${app.code}); ${next.name === 'openxml' ? 'built-in engine' : next.name} used.`);
-        }
-      }
+      const { engine: used, notes } = await writeRedline(deps, settings, basePath, headPath, outPath);
       const items = await deps.reader.read(outPath);
       const redline = await deps.artifacts.putFile(outPath, '.docx');
       const stats = changeStatsOf(items);
-      sp.note({ engine: used?.name, items: items.length, ...stats });
-      return record({ status: 'ready', engine: used?.name ?? null, engineNote: [...range.notes, ...notes].join(' ') || null, items, stats, redline });
+      sp.note({ engine: used, items: items.length, ...stats });
+      return record({ status: 'ready', engine: used, engineNote: [...range.notes, ...notes].join(' ') || null, items, stats, redline });
     } catch (error) {
       const app = asAppError(error);
       log.error('compare_document.failed', app.spec.title, { path: range.path }, error);
