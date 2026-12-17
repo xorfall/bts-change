@@ -1,21 +1,22 @@
 /**
  * Development: what the tracker's development panel links, by repository, and the commits the
- * user linked in Find commits (marked "You", with Unlink). Commits list their
+ * user linked in Find commits (marked "You"; choose them to unlink). Commits list their
  * document files; problems the panel reported (a partial answer) are said first.
  */
 
 import type { FindingDetail } from '../../../shared/api.ts';
+import { CommitTable, UnlinkButton } from '../../components/CommitTable.tsx';
 import { ErrorNotice, WarnNotice } from '../../components/ErrorNotice.tsx';
 import { Mark } from '../../components/Mark.tsx';
 import { Button, Empty } from '../../components/ui.tsx';
 import { call } from '../../lib/api.ts';
-import { UNLINK_TITLE, useUnlink } from '../../lib/unlink.ts';
-import { dateTime, firstLine, plural, shortSha } from '../../lib/format.ts';
+import { useUnlink } from '../../lib/unlink.ts';
+import { dateTime, plural } from '../../lib/format.ts';
 
 const PR_MARK: Record<string, 'ok' | 'running' | 'none'> = { MERGED: 'ok', OPEN: 'running', DECLINED: 'none' };
 
 export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: FindingDetail; onFindCommits: () => void; onChanged: () => void }) => {
-  const { busy, error, unlink } = useUnlink(onChanged);
+  const unlinking = useUnlink(detail.row.key, detail.commits, onChanged);
   if (!detail.row.syncedAt) return <Empty title="Not synced yet">Sync the finding to read its development.</Empty>;
   const repos = [...new Set([...detail.commits.map((c) => `${c.repo.projectKey}/${c.repo.slug}`), ...detail.pullRequests.map((p) => `${p.repo.projectKey}/${p.repo.slug}`)])];
   const open = (url: string): void => { if (url) void call('openExternal', url); };
@@ -24,9 +25,9 @@ export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: F
     <>
       <div className="toolbar-group">
         <span className="ui-muted">{plural(detail.commits.length, 'commit')} linked{manual ? `, ${manual} by you` : ''}</span>
-        <span className="toolbar-end"><Button onClick={onFindCommits}>Find commits…</Button></span>
+        <span className="toolbar-end"><UnlinkButton unlinking={unlinking} /><Button onClick={onFindCommits}>Find commits…</Button></span>
       </div>
-      {error ? <ErrorNotice error={error} /> : null}
+      {unlinking.error ? <ErrorNotice error={unlinking.error} /> : null}
       {detail.developmentProblems.length ? (
         <WarnNotice title="The development data may be incomplete">
           {detail.developmentProblems.map((p) => <div key={p}>{p}</div>)}
@@ -59,32 +60,7 @@ export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: F
                 </table>
               </div>
             ) : null}
-            {commits.length ? (
-              <div className="table-frame">
-                <table className="grid-table">
-                  <colgroup><col style={{ width: 96 }} /><col /><col style={{ width: 140 }} /><col style={{ width: 120 }} /><col style={{ width: 180 }} /><col style={{ width: 140 }} /></colgroup>
-                  <thead><tr><th>Commit</th><th>Message</th><th>Author</th><th>Date</th><th>Documents</th><th>Linked by</th></tr></thead>
-                  <tbody>
-                    {commits.map((c) => (
-                      <tr key={c.id} className="row" onDoubleClick={() => open(c.url)} title={c.message}>
-                        <td className="mono">{shortSha(c.id)}</td>
-                        <td>{c.merge ? <span className="chip">merge</span> : null} {firstLine(c.message)}</td>
-                        <td>{c.author ?? ''}</td>
-                        <td>{dateTime(c.timestamp)}</td>
-                        <td className="mono" title={c.documentPaths.join('\n')}>
-                          {!c.filesComplete ? <Mark kind="unknown" label="File list incomplete" /> : c.documentPaths.length ? c.documentPaths.map((p) => p.split('/').pop()).join(', ') : <span className="ui-faint">{plural(c.files.length, 'file')}, no document</span>}
-                        </td>
-                        <td title={c.linkReasons.map((r) => r.words).join('\n')}>
-                          {c.linkedBy === 'tracker' ? 'Tracker' : (
-                            <span className="linked-commit">You <Button kind="risk" disabled={busy !== null} title={UNLINK_TITLE} onClick={() => unlink(detail.row.key, c)}>{busy === c.id ? '…' : 'Unlink'}</Button></span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : null}
+            {commits.length ? <CommitTable commits={commits} unlinking={unlinking} /> : null}
           </div>
         );
       })}

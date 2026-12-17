@@ -16,6 +16,9 @@ export const Modal = ({ title, subtitle, children, footer, onClose, wide = false
   wide?: boolean;
 }) => {
   const ref = useRef<HTMLDivElement>(null);
+  // Read when a key is pressed: a new function on every render must not move the focus again.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const focusables = (): HTMLElement[] => [...(ref.current?.querySelectorAll<HTMLElement>('button, input, [tabindex]:not([tabindex="-1"])') ?? [])].filter((e) => !e.hasAttribute('disabled'));
@@ -23,7 +26,7 @@ export const Modal = ({ title, subtitle, children, footer, onClose, wide = false
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        closeRef.current();
       } else if (e.key === 'Tab') {
         const list = focusables();
         const first = list[0];
@@ -38,7 +41,7 @@ export const Modal = ({ title, subtitle, children, footer, onClose, wide = false
       window.removeEventListener('keydown', onKey, true);
       previous?.focus();
     };
-  }, [onClose]);
+  }, []);
   return (
     <div className="ui-modal-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={ref} className={`ui-modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>

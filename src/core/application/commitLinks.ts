@@ -201,16 +201,22 @@ export const linkCommit = (deps: LinkDeps, key: string, repo: RepoRef, commitId:
   }));
 
 export interface UnlinkResult {
-  /** Compares that held the commit and were removed with the link. */
+  /** Compares that held a commit and were removed with its link. */
   readonly removedCompares: number;
   /** True when no stored compare shows what the finding's remaining commits did. */
   readonly compareNeeded: boolean;
 }
 
-/** Takes back a link made by hand and what it brought into the finding's documents. */
-export const unlinkCommit = (deps: Pick<LinkDeps, 'store'>, settings: Settings, key: string, repo: string, commitId: string): Promise<UnlinkResult> =>
-  withBaggage({ finding: key }, () => log.span('unlink', { key, repo, commit: commitId }, async (sp) => {
-    const removedCompares = deps.store.unlinkCommit(key, repo, commitId);
+export interface CommitId {
+  /** "PROJECT/slug" */
+  readonly repo: string;
+  readonly id: string;
+}
+
+/** Takes back links made by hand and what they brought into the finding's documents. */
+export const unlinkCommits = (deps: Pick<LinkDeps, 'store'>, settings: Settings, key: string, commits: readonly CommitId[]): Promise<UnlinkResult> =>
+  withBaggage({ finding: key }, () => log.span('unlink', { key, commits: commits.map((c) => `${c.repo}#${c.id}`) }, async (sp) => {
+    const removedCompares = commits.reduce((n, c) => n + deps.store.unlinkCommit(key, c.repo, c.id), 0);
     const result = { removedCompares, compareNeeded: removedCompares > 0 && !comparesAreCurrent(deps.store, settings, key) };
     sp.note({ ...result });
     return result;

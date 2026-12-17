@@ -87,7 +87,8 @@ export const REQUESTS = {
     lookBackDays: z.number().int().min(0).max(3650).optional(),
   }).strict()]),
   linkCommit: z.tuple([issueKey, repoRef, z.string().regex(/^[0-9a-f]{7,64}$/i), z.number().int().nullable(), z.array(reason).max(50)]),
-  unlinkCommit: z.tuple([issueKey, z.string().max(200), z.string().regex(/^[0-9a-f]{7,64}$/i)]),
+  /** The commits, and whether to compare again at once when that is needed. */
+  unlinkCommits: z.tuple([issueKey, z.array(z.object({ repo: z.string().max(200), id: z.string().regex(/^[0-9a-f]{7,64}$/i) }).strict()).min(1).max(1000), z.boolean()]),
   storeCounts: z.tuple([]),
   reset: z.tuple([]),
   exportList: z.tuple([]),
@@ -138,7 +139,7 @@ export interface Answers {
   readPastedLinks: NamedResult;
   searchCodeHost: CandidateResult;
   linkCommit: null;
-  unlinkCommit: UnlinkResult;
+  unlinkCommits: UnlinkResult;
   storeCounts: StoreCounts;
   reset: ResetResult;
   exportList: ExportList;

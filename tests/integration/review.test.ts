@@ -153,7 +153,7 @@ describe('commits linked by hand', () => {
     await core.linkCommit('DEMO-1', candidate.commit.repo, candidate.commit.id, candidate.score, candidate.reasons);
     await finish(() => core.startJob({ kind: 'sync', keys: ['DEMO-1'] }));
     const linked = core.findingDetail('DEMO-1').commits.find((c) => c.id === candidate.commit.id);
-    await core.unlinkCommit('DEMO-1', `${candidate.commit.repo.projectKey}/${candidate.commit.repo.slug}`, candidate.commit.id);
+    await core.unlinkCommits('DEMO-1', [{ repo: `${candidate.commit.repo.projectKey}/${candidate.commit.repo.slug}`, id: candidate.commit.id }]);
     // Assert
     expect(linked).toMatchObject({ linkedBy: 'manual', filesComplete: true });
     expect(linked?.linkReasons.length).toBeGreaterThan(0);
@@ -171,7 +171,7 @@ describe('commits linked by hand', () => {
     const linked = core.findingDetail('DEMO-1').documents;
     const inFocus = core.aiFocus('ABC', 12).commits.find((c) => c.id === foreign);
     // Act
-    const result = await core.unlinkCommit('DEMO-1', 'DOC/documents', foreign);
+    const result = await core.unlinkCommits('DEMO-1', [{ repo: 'DOC/documents', id: foreign }]);
     // Assert
     expect(linked[0]?.linkedCommits).toContain(foreign);
     expect(inFocus).toMatchObject({ linkedBy: 'manual', findingKey: 'DEMO-1' });

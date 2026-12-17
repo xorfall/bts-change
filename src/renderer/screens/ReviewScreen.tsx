@@ -144,7 +144,7 @@ export const ReviewScreen = ({ nav, jobs, revision, onChanged, onOpenFinding, on
           </div>
         </aside>
         {selected ? (
-          <AiFocusPane key={selected} id={selected} revision={revision} nav={nav} onChanged={onChanged} onOpenFinding={onOpenFinding} onShowRef={onShowRef} />
+          <AiFocusPane key={selected} id={selected} revision={revision} running={Boolean(jobs.current)} nav={nav} onChanged={onChanged} onOpenFinding={onOpenFinding} onShowRef={onShowRef} />
         ) : (
           <section className="ai-focus">
             <Empty title="Choose a review item">

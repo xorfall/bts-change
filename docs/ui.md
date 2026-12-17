@@ -42,6 +42,7 @@ browser-back command.
 | `Popover` | anchored panel, closes on Escape / outside click |
 | `Modal` | top-anchored dialog, Tab stays inside, Escape closes |
 | `VirtualRows` | long tables |
+| `CommitTable`, `UnlinkButton` | a finding's commits; the user's own can be chosen and unlinked |
 | `lib/format.ts` | every date, commit, count and path format |
 | `lib/states.ts` | the words and marks of every state |
 

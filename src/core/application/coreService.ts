@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, ExportFolder, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
 import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
-import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommit, type CandidateResult, type CandidateSearch, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
+import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommits, type CandidateResult, type CandidateSearch, type CommitId, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
@@ -267,15 +267,16 @@ export class CoreService {
     });
   }
 
-  /** Takes a hand-made link back with what it brought into the documents; when no earlier compare
-   * shows the remaining commits, they are compared again at once. Refused while a job runs: the
-   * job may be comparing with the commit. */
-  async unlinkCommit(key: string, repo: string, commitId: string): Promise<UnlinkResult> {
+  /** Takes hand-made links back with what they brought into the documents. When no earlier
+   * compare shows the remaining commits, they are compared again at once, unless `compare` is
+   * false (the caller does it when the user is done). Refused while a job runs: the job may be
+   * comparing with one of the commits. */
+  async unlinkCommits(key: string, commits: readonly CommitId[], compare = true): Promise<UnlinkResult> {
     return trace('links.unlink', { finding: key }, async () => {
       const running = this.jobs.current();
       if (running) throw new AppError('E-APP-409', `${running.label} is running; unlink when it has finished`, { job: running.id });
-      const result = await unlinkCommit({ store: this.deps.store }, await this.deps.settings.load(), key, repo, commitId);
-      if (result.compareNeeded && !this.jobs.current()) this.startJob({ kind: 'compare', keys: [key] });
+      const result = await unlinkCommits({ store: this.deps.store }, await this.deps.settings.load(), key, commits);
+      if (compare && result.compareNeeded && !this.jobs.current()) this.startJob({ kind: 'compare', keys: [key] });
       return result;
     });
   }

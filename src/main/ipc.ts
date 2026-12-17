@@ -66,7 +66,7 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
       await core.linkCommit(key, repo, commitId, score, reasons);
       return null;
     },
-    unlinkCommit: (key: string, repo: string, commitId: string) => core.unlinkCommit(key, repo, commitId),
+    unlinkCommits: (key: string, commits: never, compare: boolean) => core.unlinkCommits(key, commits, compare),
     storeCounts: () => core.storeCounts(),
     reset: () => core.reset(),
     exportList: () => core.exportList(),

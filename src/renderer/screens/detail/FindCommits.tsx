@@ -58,6 +58,11 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
   const [linked, setLinked] = useState<ReadonlySet<string>>(new Set(detail.commits.map((c) => c.id)));
   const [linkError, setLinkError] = useState<ErrorView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** The commits the user had linked when the dialog opened, as rows that can be unlinked. */
+  const [own] = useState<ReadonlyMap<string, Candidate>>(() => new Map(detail.commits.filter((c) => c.linkedBy === 'manual').map((c) => [
+    c.id, { commit: c, score: c.linkReasons.reduce((n, r) => n + r.points, 0), reasons: c.linkReasons, linkedTo: [], touchesDocument: null },
+  ])));
+  const [compareNeeded, setCompareNeeded] = useState(false);
 
   const run = async <T,>(set: (update: (prior: Found<T>) => Found<T>) => void, ask: Promise<Result<T>>): Promise<void> => {
     set((prior) => ({ ...prior, busy: true }));
@@ -79,9 +84,12 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
   const toggle = async (candidate: Candidate): Promise<boolean> => {
     const { commit } = candidate;
     setBusy(commit.id);
-    const answer = linked.has(commit.id)
-      ? await call('unlinkCommit', key, `${commit.repo.projectKey}/${commit.repo.slug}`, commit.id)
-      : await call('linkCommit', key, commit.repo, commit.id, candidate.score, [...candidate.reasons]);
+    let answer;
+    if (linked.has(commit.id)) {
+      // The comparison waits until the dialog closes, so several can be unlinked one after another.
+      answer = await call('unlinkCommits', key, [{ repo: `${commit.repo.projectKey}/${commit.repo.slug}`, id: commit.id }], false);
+      if (answer.ok && answer.value.removedCompares) setCompareNeeded(answer.value.compareNeeded);
+    } else answer = await call('linkCommit', key, commit.repo, commit.id, candidate.score, [...candidate.reasons]);
     setBusy(null);
     setLinkError(answer.ok ? null : answer.error);
     if (!answer.ok) return false;
@@ -150,10 +158,10 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
             {link.problem ? <Mark kind="failed" label={link.problem} /> : null}
             {link.commitIds.filter((id) => !shown.has(id)).map((id) => {
               shown.add(id);
-              const candidate = candidates.get(id);
+              const candidate = candidates.get(id) ?? own.get(id);
               if (candidate) return row(candidate);
               const known = detail.commits.find((c) => c.id === id);
-              return <div key={id} className="change-line"><Mark kind="ok" label={`${shortSha(id)} already linked ${known?.linkedBy === 'manual' ? 'by you' : 'by the tracker'}`} /><span className="strip-line ui-muted">{known ? firstLine(known.message) : ''}</span></div>;
+              return <div key={id} className="change-line"><Mark kind="ok" label={`${shortSha(id)} already linked by the tracker`} /><span className="strip-line ui-muted">{known ? firstLine(known.message) : ''}</span></div>;
             })}
           </div>
         ))}
@@ -216,13 +224,18 @@ export const FindCommits = ({ detail, running, onClose, onChanged, onStart }: {
   const added = [...linked].filter((id) => !detail.commits.some((c) => c.id === id)).length;
   const byHand = detail.commits.filter((c) => c.linkedBy === 'manual' && linked.has(c.id)).length + added;
 
+  const close = (): void => {
+    if (compareNeeded && !running) void onStart({ kind: 'compare', keys: [key] });
+    onClose();
+  };
+
   return (
-    <Modal wide title={`Find commits for ${key}`} subtitle={`${detail.row.docType ?? ''} ${detail.row.items.length ? `items ${detail.row.items.join(', ')}` : ''} · ${detail.row.summary}`} onClose={onClose}
+    <Modal wide title={`Find commits for ${key}`} subtitle={`${detail.row.docType ?? ''} ${detail.row.items.length ? `items ${detail.row.items.join(', ')}` : ''} · ${detail.row.summary}`} onClose={close}
       footer={(
         <>
           <span className="ui-muted">{byHand ? `${plural(byHand, 'commit')} linked by you` : 'Nothing is linked until you press Link'}</span>
           <span className="toolbar-group">
-            <Button onClick={onClose}>Close</Button>
+            <Button onClick={close}>Close</Button>
             <Button kind="primary" disabled={running || !linked.size} onClick={() => { void onStart({ kind: 'compare', keys: [key] }).then(onClose); }}>Compare documents</Button>
           </span>
         </>

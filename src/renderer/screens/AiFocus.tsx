@@ -5,29 +5,36 @@
  * heading title) or that it was not; every state that is not "changed here" offers its next step.
  */
 
-import type { AiFocus, MatchedChange } from '../../shared/api.ts';
+import { useState } from 'react';
+import type { AiFocus, Args, CommitView, ErrorView, MatchedChange } from '../../shared/api.ts';
+import { CommitTable, UnlinkButton } from '../components/CommitTable.tsx';
 import { ErrorNotice, WarnNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
+import { Modal } from '../components/Modal.tsx';
 import { Button, Disclosure, Facts } from '../components/ui.tsx';
 import { call, useCall } from '../lib/api.ts';
-import { dateTime, firstLine, plural, shortSha } from '../lib/format.ts';
+import { dateTime, plural, shortSha } from '../lib/format.ts';
 import type { Navigator } from '../lib/navigation.ts';
 import { AI_STATE_WORDS, BASIS_WORDS } from '../lib/states.ts';
-import { UNLINK_TITLE, useUnlink } from '../lib/unlink.ts';
+import { useUnlink } from '../lib/unlink.ts';
+import { FindCommits } from './detail/FindCommits.tsx';
 
 interface Props {
   id: string;
   revision: number;
+  /** A job is running: no other can start. */
+  running: boolean;
   nav: Navigator;
   onChanged: () => void;
   onOpenFinding: (key: string, tab?: 'documents' | 'development') => void;
   onShowRef: (ref: string) => void;
 }
 
-export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onShowRef }: Props) => {
+export const AiFocusPane = ({ id, revision, running, nav, onChanged, onOpenFinding, onShowRef }: Props) => {
   const [docType, no] = [id.split('#')[0] ?? '', Number(id.split('#')[1])];
   const focus = useCall('aiFocus', [docType, no], [id, revision]);
-  const { busy, error: unlinkError, unlink } = useUnlink(onChanged);
+  /** The finding whose "Find commits" dialog is open. */
+  const [commitsOf, setFindingCommits] = useState<string | null>(null);
   const f = focus.data;
   if (!f) return <section className="ai-focus">{focus.error ? <div className="ai-body"><ErrorNotice error={focus.error} /></div> : null}</section>;
   const { row, item } = f;
@@ -50,7 +57,7 @@ export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onSho
           <h1><span className="mono">AI-{row.itemNo}</span> · {row.section || 'No section given'}</h1>
           <span className="detail-actions">
             {finding ? <Button onClick={() => onOpenFinding(finding.key)}>Open finding</Button> : null}
-            {row.state === 'nocommit' && finding ? <Button kind="primary" onClick={() => onOpenFinding(finding.key, 'development')}>Find commits…</Button> : null}
+            {finding ? <Button kind={row.state === 'nocommit' ? 'primary' : 'default'} onClick={() => setFindingCommits(finding.key)}>Find commits…</Button> : null}
             {row.state === 'notcompared' ? <Button kind="primary" onClick={compare}>Compare documents</Button> : null}
             {redline ? <Button kind={row.state === 'here' ? 'primary' : 'default'} onClick={() => void call('openArtifact', redline)}>Open redline in Word</Button> : null}
           </span>
@@ -89,7 +96,7 @@ export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onSho
 
         <section className="section">
           <div className="section-head"><h2>Done in the document</h2><span className="section-meta mono">{[...new Set(f.matched.map((m) => m.path))].join(', ') || f.documents.map((d) => d.path).join(', ')}</span></div>
-          <StateNotice focus={f} onOpenFinding={onOpenFinding} onCompare={compare} />
+          <StateNotice focus={f} onFindCommits={setFindingCommits} onCompare={compare} />
           {f.matched.length ? <DocumentPage changes={f.matched} /> : null}
           {!f.matched.length && f.nearest.length ? (
             <div className="doc-page is-quiet">
@@ -101,23 +108,16 @@ export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onSho
           {f.documents.filter((d) => d.status === 'failed' && d.error).map((d) => <ErrorNotice key={d.id} error={d.error as NonNullable<typeof d.error>} />)}
         </section>
 
+        {row.findings.map((x) => (
+          <FindingCommits key={x.key} findingKey={x.key} commits={f.commits.filter((c) => c.findingKey === x.key)} onChanged={onChanged}
+            onFindCommits={row.findings.length > 1 ? () => setFindingCommits(x.key) : null} />
+        ))}
+
         <div className="ai-band">
           <div>
             <span className="ui-kicker">Other changes of {finding?.key ?? 'the finding'}</span>
             <span>{f.documents.length ? `${plural(f.otherCount, 'change')} outside this item` : 'None compared'}</span>
             {finding && f.otherCount ? <button type="button" className="link-btn" onClick={() => onOpenFinding(finding.key, 'documents')}>Show ›</button> : null}
-          </div>
-          <div>
-            <span className="ui-kicker">Commits</span>
-            <span className="chips">{f.commits.length ? f.commits.filter((c) => c.linkedBy === 'tracker').map((c) => <span key={`${c.findingKey}${c.id}`} className="chip mono" title={firstLine(c.message)}>{shortSha(c.id)}</span>) : <span className="ui-faint">None linked</span>}</span>
-            {f.commits.filter((c) => c.linkedBy === 'manual').map((c) => (
-              <span key={`${c.findingKey}${c.id}`} className="linked-commit">
-                <span className="chip mono" title={firstLine(c.message)}>{shortSha(c.id)}</span>
-                <span className="ui-muted">linked by you</span>
-                <Button kind="risk" disabled={busy !== null} title={UNLINK_TITLE} onClick={() => unlink(c.findingKey, c)}>{busy === c.id ? 'Unlinking…' : 'Unlink'}</Button>
-              </span>
-            ))}
-            {unlinkError ? <ErrorNotice error={unlinkError} compact /> : null}
           </div>
           <div>
             <span className="ui-kicker">Other items of {finding?.key ?? 'the finding'}</span>
@@ -138,8 +138,38 @@ export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onSho
           {f.documents[0]?.ref ? <button type="button" className="link-btn mono" onClick={() => onShowRef(f.documents[0]?.ref as string)}>Compare ref {f.documents[0]?.ref} · {dateTime(f.documents[0]?.createdAt)}</button> : null}
         </Disclosure>
       </div>
+      {commitsOf ? <FindCommitsOf key={commitsOf} findingKey={commitsOf} running={running} onClose={() => setFindingCommits(null)} onChanged={onChanged} /> : null}
     </section>
   );
+};
+
+/** The commits behind the item: each with its message and who linked it; the user's own can be
+ * chosen one by one and unlinked. */
+const FindingCommits = ({ findingKey, commits, onChanged, onFindCommits }: { findingKey: string; commits: readonly CommitView[]; onChanged: () => void; onFindCommits: (() => void) | null }) => {
+  const unlinking = useUnlink(findingKey, commits, onChanged);
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>Commits of {findingKey}</h2><span className="section-meta">{commits.length ? `${commits.length} linked` : 'None linked'}</span>
+        <span className="section-end toolbar-group"><UnlinkButton unlinking={unlinking} />{onFindCommits ? <Button onClick={onFindCommits}>Find commits…</Button> : null}</span>
+      </div>
+      {unlinking.error ? <ErrorNotice error={unlinking.error} /> : null}
+      {commits.length ? <CommitTable brief commits={commits} unlinking={unlinking} /> : null}
+    </section>
+  );
+};
+
+/** The "Find commits" dialog of a finding, opened without leaving the review item. */
+const FindCommitsOf = ({ findingKey, running, onClose, onChanged }: { findingKey: string; running: boolean; onClose: () => void; onChanged: () => void }) => {
+  const detail = useCall('findingDetail', [findingKey], [findingKey]);
+  const [error, setError] = useState<ErrorView | null>(null);
+  const start = async (request: Args<'startJob'>[0]): Promise<void> => {
+    const answer = await call('startJob', request);
+    setError(answer.ok ? null : answer.error);
+  };
+  const problem = error ?? detail.error;
+  if (problem) return <Modal title={`Find commits for ${findingKey}`} onClose={onClose} footer={<><span /><Button onClick={onClose}>Close</Button></>}><ErrorNotice error={problem} /></Modal>;
+  return detail.data ? <FindCommits detail={detail.data} running={running} onClose={onClose} onChanged={onChanged} onStart={start} /> : null;
 };
 
 const verdictOf = (f: AiFocus): string => {
@@ -156,14 +186,14 @@ const verdictOf = (f: AiFocus): string => {
   }
 };
 
-const StateNotice = ({ focus: f, onOpenFinding, onCompare }: { focus: AiFocus; onOpenFinding: Props['onOpenFinding']; onCompare: () => void }) => {
+const StateNotice = ({ focus: f, onFindCommits, onCompare }: { focus: AiFocus; onFindCommits: (findingKey: string) => void; onCompare: () => void }) => {
   const finding = f.row.findings[0];
   switch (f.row.state) {
     case 'elsewhere':
       return (
         <WarnNotice title={`No change in ${f.ref.raw || 'the item\'s section'} between the compared versions`}>
           {f.item.parts.some((p) => p.response) ? 'The response says the section changes. ' : ''}The change may be in a renamed or neighbouring section, in a commit not linked yet, or not made.
-          {finding ? <> <button type="button" className="link-btn" onClick={() => onOpenFinding(finding.key, 'development')}>Find commits…</button></> : null}
+          {finding ? <> <button type="button" className="link-btn" onClick={() => onFindCommits(finding.key)}>Find commits…</button></> : null}
         </WarnNotice>
       );
     case 'nocommit':

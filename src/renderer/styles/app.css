@@ -284,7 +284,7 @@ html[lang] { text-transform: none; }
 .doc-par.is-context p { color: var(--ink-faint); margin: 0; line-height: 1.6; }
 .doc-par .diff { line-height: 1.6; }
 .doc-where { font-size: 11.5px; color: var(--ink-muted); margin-bottom: 2px; }
-.ai-band { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); border-top: 1px solid var(--hairline); padding-top: 14px; }
+.ai-band { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); border-top: 1px solid var(--hairline); padding-top: 14px; }
 .ai-band > div { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; min-width: 0; }
 .chip-btn { appearance: none; border: none; cursor: default; font: inherit; font-size: 11.5px; font-family: var(--font-mono); }
 .chip-btn:hover { background: var(--surface-subtle-2); }
@@ -314,7 +314,6 @@ html[lang] { text-transform: none; }
 .export-ref { margin-top: auto; padding-top: var(--space-3); align-self: flex-start; }
 .ui-modal-body > .segmented { justify-self: start; align-self: flex-start; }
 input[type="checkbox"] { accent-color: var(--ink); }
-/* A commit the user linked, with its Unlink. */
-.linked-commit { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.grid-table .linked-commit { flex-wrap: nowrap; }
-.grid-table .linked-commit .ui-btn { min-height: 22px; padding: 2px 8px; }
+/* The checkbox column of commits the user may unlink. */
+.grid-table td.choose { padding-right: 0; }
+.grid-table td.choose input { display: block; margin: 0; }
