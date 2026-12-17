@@ -1,13 +1,16 @@
 /**
  * Reading what an agent decided about changes (pure).
  *
- * The agent is asked to end with one JSON object:
+ * The agent is asked to write one JSON object per change, each on a line, as soon as it has
+ * decided it:
  *
- *   {"answers":[{"change":12,"items":["AI-63"],"confidence":"high","why":"one sentence"}]}
+ *   {"change":12,"items":["AI-63"],"confidence":"high","why":"one sentence"}
  *
- * Models wrap it in prose or a code fence, repeat it, or bend it. So the last object that holds
- * "answers" is taken, and each answer is checked on its own: only an asked change, only its own
- * candidates. Anything else is refused with words that are sent back to the agent once.
+ * The text is read while it is still being written, so every complete object counts at once and
+ * a half one is waited for. Models wrap the objects in prose, a code fence or a list, repeat
+ * them, or bend them. So every object that starts with "change" is taken, the last one for a
+ * change wins, and each is checked on its own: only an asked change, only its own candidates.
+ * Anything else is refused with words that are sent back to the agent once.
  */
 
 export const CONFIDENCES = ['high', 'medium', 'low'] as const;
@@ -28,7 +31,7 @@ export interface AgentAnswer {
 }
 
 const MAX_WHY = 400;
-const ANSWERS_START = /\{\s*"answers"\s*:/g;
+const ANSWER_START = /\{\s*"change"\s*:/g;
 
 /** The JSON object starting at `from`, or null when its braces never close. */
 const objectAt = (text: string, from: number): string | null => {
@@ -46,26 +49,21 @@ const objectAt = (text: string, from: number): string | null => {
   return null;
 };
 
-const lastAnswers = (text: string): readonly unknown[] | null => {
-  for (const match of [...text.matchAll(ANSWERS_START)].reverse()) {
-    const source = objectAt(text, match.index);
-    if (!source) continue;
-    try {
-      const { answers } = JSON.parse(source) as { answers: unknown };
-      if (Array.isArray(answers)) return answers;
-    } catch {
-      // Not valid JSON: an earlier object may be.
-      continue;
-    }
+const objectsIn = (text: string): readonly unknown[] => [...text.matchAll(ANSWER_START)].flatMap((match) => {
+  const source = objectAt(text, match.index);
+  if (!source) return [];
+  try {
+    return [JSON.parse(source) as unknown];
+  } catch {
+    return []; // Not valid JSON: the change counts as not answered.
   }
-  return null;
-};
+});
 
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 export const readAgentAnswers = (text: string, questions: readonly AgentQuestion[]): { readonly answers: readonly AgentAnswer[]; readonly problems: readonly string[] } => {
-  const raw = lastAnswers(text);
-  if (!raw) return { answers: [], problems: ['The reply held no JSON object with "answers".'] };
+  const raw = objectsIn(text);
+  if (!raw.length) return { answers: [], problems: ['The reply held no JSON object with "change".'] };
   const asked = new Map(questions.map((q) => [q.change, q]));
   const answers = new Map<number, AgentAnswer>();
   const problems: string[] = [];

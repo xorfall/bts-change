@@ -13,9 +13,13 @@ import type { ItemRef } from '../domain/itemAssignment.ts';
 import type { ChangeItem } from '../domain/models.ts';
 import { AppError, type ErrorView } from '../errors.ts';
 import { anyPlanId, byChange, type ChangeBasis, type SuggestedItems } from './documentExport.ts';
-import type { InvestigatorEvent, InvestigatorUsage } from './ports.ts';
+import type { InvestigatorEvent, InvestigatorUsage, LiveState } from './ports.ts';
 
 const MAX_STEPS = 500;
+/** Of a thought, a question or a reply kept with its step. */
+const MAX_DETAIL = 12_000;
+/** Of what the model is writing now; the end is what matters. */
+const LIVE_CHARS = 6_000;
 
 /** An item as a suggestion names it, with where it opens. */
 export interface NamedItem {
@@ -82,6 +86,22 @@ export interface InvestigationStep {
   readonly documentId: string | null;
   readonly kind: StepKind;
   readonly text: string;
+  /** The whole thought, question or reply behind it. */
+  readonly detail?: string;
+}
+
+/** What the model does at this moment. */
+export interface InvestigationLive {
+  readonly documentId: string;
+  readonly kind: LiveState['kind'];
+  /** The end of what it is thinking or writing. */
+  readonly text: string;
+  readonly chars: number;
+  /** When this kind of doing began, and the last sign of life. */
+  readonly since: string;
+  readonly lastAt: string;
+  readonly until: string | null;
+  readonly attempt: number;
 }
 
 /** paused: the agent cannot go on (quota, its own failure); stopped: the user stopped it. */
@@ -156,6 +176,7 @@ export class InvestigationBoard {
   private endedAt: string | null = null;
   private ref: string | null = null;
   private usage: InvestigatorUsage = { modelCalls: 0, tokens: null };
+  private now_: InvestigationLive | null = null;
   /** Told of every change, with the newest step's words when there is one. */
   onChange: (words: string | null) => void = () => undefined;
 
@@ -189,8 +210,23 @@ export class InvestigationBoard {
     this.onChange(null);
   }
 
-  step(kind: StepKind, text: string, documentId: string | null = null): void {
-    this.steps = [...this.steps, { no: this.nextStep++, at: this.now(), documentId, kind, text }].slice(-MAX_STEPS);
+  /** What the model does now; null when nothing is asked. Never saved and not told to
+   * `onChange`: it changes with every word, so who shows it asks for it. */
+  live(): InvestigationLive | null {
+    return this.now_;
+  }
+
+  setLive(documentId: string, state: LiveState | null): void {
+    const at = this.now();
+    this.now_ = state && {
+      documentId, kind: state.kind, text: state.text.slice(-LIVE_CHARS), chars: state.text.length, until: state.until, attempt: state.attempt,
+      since: this.now_?.kind === state.kind && this.now_.documentId === documentId ? this.now_.since : at, lastAt: at,
+    };
+  }
+
+  step(kind: StepKind, text: string, documentId: string | null = null, detail: string | null = null): void {
+    const more = detail && detail.trim() !== text ? { detail: detail.length > MAX_DETAIL ? `${detail.slice(0, MAX_DETAIL)}…` : detail } : {};
+    this.steps = [...this.steps, { no: this.nextStep++, at: this.now(), documentId, kind, text, ...more }].slice(-MAX_STEPS);
     this.onChange(text);
   }
 
@@ -207,8 +243,9 @@ export class InvestigationBoard {
   }
 
   decide(documentId: string, changeId: string, order: number, kept: KeptSuggestion): void {
-    const { decisions } = this.entry(documentId);
-    decisions.set(changeId, { no: decisions.size + 1, order, kept });
+    const { decisions, total } = this.entry(documentId);
+    decisions.set(changeId, { no: decisions.get(changeId)?.no ?? decisions.size + 1, order, kept });
+    this.onChange(`${decisions.size} of ${total ?? decisions.size} decided`);
   }
 
   isDecided(documentId: string, changeId: string): boolean {

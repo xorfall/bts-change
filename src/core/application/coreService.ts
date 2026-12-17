@@ -12,7 +12,7 @@ import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
 import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommits, type CandidateResult, type CandidateSearch, type CommitId, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
 import { enteredItems, investigateChanges, type InvestigationMode } from './investigateChanges.ts';
-import { InvestigationBoard, isSavedInvestigation, type InvestigationView } from './investigationBoard.ts';
+import { InvestigationBoard, isSavedInvestigation, type InvestigationLive, type InvestigationView } from './investigationBoard.ts';
 import { rescuedInvestigation } from './investigationRescue.ts';
 import { ItemIndex } from './itemIndex.ts';
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
@@ -115,6 +115,14 @@ export interface ResetResult {
   readonly filesLeft: number;
 }
 
+export interface ModelTest {
+  /** From the question to the model's first word; null: none came. */
+  readonly firstWordMs: number | null;
+  readonly totalMs: number;
+  readonly error: ErrorView | null;
+}
+
+const MODEL_TEST_MS = 180_000;
 /** Changes come in bursts; one write follows them. */
 const SAVE_DELAY_MS = 500;
 const STAGED_FILE_MS = 30 * 60_000;
@@ -128,6 +136,7 @@ export class CoreService {
   /** The latest investigation, written to its file a moment after each change. */
   private readonly investigation = new InvestigationBoard();
   private investigating: AbortController | null = null;
+  private agent: Investigator | null = null;
   private noteStep: (words: string) => void = () => undefined;
   private saving: ReturnType<typeof setTimeout> | null = null;
 
@@ -151,6 +160,7 @@ export class CoreService {
   /** Stops what must not outlive the app and writes what is not on disk yet. */
   close(): void {
     this.stopInvestigation();
+    this.agent?.close();
     if (this.saving) this.saveInvestigation();
   }
 
@@ -354,19 +364,24 @@ export class CoreService {
   /** Asks the local agent whose the changes are that the rules leave open. Can be run again and
    * again: "new" replaces a document's suggestions, "continue" asks only what is left. */
   startInvestigation(ids: readonly string[], mode: InvestigationMode): JobView {
+    if (this.agent) throw new AppError('E-APP-409', 'the model is being tested; try again in a moment');
     const controller = new AbortController();
     const job = this.jobs.start('investigate', `Investigate ${plural(ids.length, 'document')}`, async (ctx) => {
       this.noteStep = (words) => ctx.note(words);
       try {
         const settings = await this.deps.settings.load();
         const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
-        const deps = { ...this.documentDeps(codeHost), investigator: this.deps.investigator(settings), text: this.deps.documentText };
+        const investigator = this.deps.investigator(settings);
+        this.agent = investigator;
+        const deps = { ...this.documentDeps(codeHost), investigator, text: this.deps.documentText };
         return await investigateChanges(deps, settings, ids, mode, this.investigation, ctx, controller.signal);
       } catch (error) {
         // Before or outside a document (a setting, the code host's address): say so where the run is shown.
         if (this.investigation.view().state === 'running') this.investigation.end('paused', asAppError(error).view(null));
         throw error;
       } finally {
+        this.agent?.close();
+        this.agent = null;
         this.investigating = null;
         this.noteStep = () => undefined;
         this.saveInvestigation();
@@ -385,6 +400,45 @@ export class CoreService {
 
   investigationView(): InvestigationView {
     return this.investigation.view();
+  }
+
+  /** Asks the model one short question, to tell whether and how fast it answers. One small model
+   * call; refused while an investigation runs. */
+  async testModel(): Promise<ModelTest> {
+    return trace('investigate.test_model', {}, async (ctx) => {
+      if (this.agent) throw new AppError('E-APP-409', 'the investigation is asking the model already');
+      const settings = await this.deps.settings.load();
+      const agent = this.deps.investigator({ ...settings, investigation: { ...settings.investigation, timeoutMs: MODEL_TEST_MS } });
+      this.agent = agent;
+      const folder = await this.deps.artifacts.scratch();
+      let askedAt = 0;
+      let firstWordMs: number | null = null;
+      try {
+        const reply = await agent.ask({
+          folder, instructions: 'You answer in one word.', prompt: 'Reply with the single word: ready', session: null, signal: new AbortController().signal, onEvent: () => undefined, onText: () => undefined,
+          onLive: (state) => {
+            if (state.kind === 'asked' && !askedAt) askedAt = Date.now();
+            if ((state.kind === 'thinking' || state.kind === 'writing') && firstWordMs === null) firstWordMs = Date.now() - askedAt;
+          },
+        });
+        if (reply.session) await agent.forget(folder, reply.session);
+        log.info('investigate.model_tested', 'The model answered the test question', { firstWordMs, totalMs: Date.now() - askedAt });
+        return { firstWordMs, totalMs: Date.now() - askedAt, error: null };
+      } catch (error) {
+        const app = asAppError(error);
+        log.warn('investigate.model_failed', 'The model did not answer the test question', { detail: app.detail }, app.code);
+        return { firstWordMs, totalMs: askedAt ? Date.now() - askedAt : 0, error: app.view(ctx.ref) };
+      } finally {
+        agent.close();
+        this.agent = null;
+        await this.deps.artifacts.release(folder);
+      }
+    });
+  }
+
+  /** What the model does at this moment; null when nothing is asked. */
+  investigationLive(): InvestigationLive | null {
+    return this.investigation.live();
   }
 
   useSuggestions(documentId: string, numbers: readonly number[], used: boolean): InvestigationView {

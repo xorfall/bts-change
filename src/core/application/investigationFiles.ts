@@ -85,7 +85,7 @@ export const changesFile = (changes: readonly { readonly change: PreparedChange;
     `## Change ${change.change.seq} (${change.change.kind})\n\nPlace: ${placeOf(change.change)}\nItems: ${rule}\nCommits: ${commitWords(change, displayIds)}\n${field('Note', change.change.note ?? '')}`
     + `Before:\n${textOf(change.change.before)}\nAfter:\n${textOf(change.change.after)}\n`).join('\n')}`);
 
-const clip = (text: string): string => (text.trim().length > QUESTION_CHARS ? `${text.trim().slice(0, QUESTION_CHARS)}… (whole text in ${FILES.changes})` : textOf(text));
+const clip = (text: string): string => (text.trim().length > QUESTION_CHARS ? `${text.trim().slice(0, QUESTION_CHARS)}… (whole text in the files)` : textOf(text));
 
 /** The agent's standing orders (its system prompt). */
 export const AGENT_PROMPT = [
@@ -98,19 +98,23 @@ export const AGENT_PROMPT = [
 ].join('\n');
 
 const REPLY_FORM = [
-  'Reply with one JSON object and nothing after it, with exactly one answer per change asked:',
-  '{"answers":[{"change":12,"items":["AI-1"],"confidence":"high","why":"One short sentence that names the evidence."}]}',
+  'Reply with one JSON object per change, each on a line of its own, and write each one as soon as you have decided that change, before you think about the next:',
+  '{"change":12,"items":["AI-1"],"confidence":"high","why":"One short sentence that names the evidence."}',
   '- "items": only names from that change\'s candidates, written the same way; [] when you cannot tell.',
   '- "confidence": "high" when the comment and the change clearly speak of the same thing, "medium" when it is likely, "low" when it is little more than a guess.',
 ].join('\n');
 
-export const questionText = (document: string, asked: readonly AskedChange[], displayIds: ReadonlyMap<string, string>): string => [
+/** `items`: what the reviewers asked in the items the changes could belong to, so that most
+ * changes can be decided without opening a file. */
+export const questionText = (document: string, asked: readonly AskedChange[], items: readonly LabelledItem[], displayIds: ReadonlyMap<string, string>): string => [
   `Document: ${document}`,
-  `Read ${FILES.items} first, then look up what you need in the other files. Decide for these ${asked.length} changes:`,
+  'The review items in question:',
+  ...items.map(({ label, item }) => `- ${label}: ${item ? `${item.section ? `[section ${item.section.split('\n')[0]}] ` : ''}${clip(item.comment).replace(/\s+/g, ' ')}` : `not in the spreadsheet; see ${FILES.findings}`}`),
+  `\nDecide for these ${asked.length} changes. Look something up in the files only when this is not enough.`,
   ...asked.map(({ change, candidates, rule }) =>
     `\n## Change ${change.change.seq}\nCandidates: ${candidates.join(', ')}\nNow: ${rule}\nPlace: ${placeOf(change.change)}\nCommits: ${commitWords(change, displayIds)}\nBefore: ${clip(change.change.before)}\nAfter: ${clip(change.change.after)}`),
   `\n${REPLY_FORM}`,
 ].join('\n');
 
 /** Sent once in the same conversation when the first reply could not be used as a whole. */
-export const correctionText = (problems: readonly string[]): string => `Your reply could not be used as it is:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nAnswer again for every change asked.\n${REPLY_FORM}`;
+export const correctionText = (problems: readonly string[]): string => `Your reply could not be used as it is:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nAnswer for those changes.\n${REPLY_FORM}`;

@@ -66,9 +66,11 @@ export const settingsSchema = z.object({
     program: z.string().trim().min(1).max(1000).regex(/^[^"%\r\n]+$/, 'must not hold quotes or percent signs').default('opencode'),
     /** "provider/model" as `opencode models` lists them; empty: opencode's own default. */
     model: z.string().trim().max(200).regex(/^([\w@][\w.:/@-]*)?$/, 'must look like provider/model').default(''),
-    /** For one batch of questions. */
+    /** How long the model may give no sign of life (no word, no tool) before the run pauses. */
     timeoutMs: z.number().int().min(60_000).max(7_200_000).default(1_200_000),
-  }).default({ program: 'opencode', model: '', timeoutMs: 1_200_000 }),
+    /** Changes asked at a time: fewer come back sooner, more read the material less often. */
+    batch: z.number().int().min(1).max(50).default(8),
+  }).default({ program: 'opencode', model: '', timeoutMs: 1_200_000, batch: 8 }),
   logging: z.object({
     level: z.enum(['debug', 'info', 'warn', 'error']).default('debug'),
     retentionDays: z.number().int().min(1).max(3650).default(60),

@@ -170,7 +170,10 @@ export const SettingsScreen = ({ onSaved }: { onSaved: () => void }) => {
           <Field label="Model" hint="provider/model, as `opencode models` lists them. Empty: opencode's own default. It reads the document's text.">
             <input className="input mono" value={draft.investigation.model} onChange={(e) => set('investigation', { model: e.target.value })} placeholder="opencode's default" spellCheck={false} />
           </Field>
-          <Field label="Time limit" hint="Minutes for one batch of up to 20 changes.">
+          <Field label="Changes per question" hint="Each answer is kept as soon as it is written. Fewer suits a slow model.">
+            <input className="input mono" type="number" min={1} max={50} value={draft.investigation.batch} onChange={(e) => set('investigation', { batch: Number(e.target.value) })} />
+          </Field>
+          <Field label="Patience" hint="Minutes without any sign of the model before the investigation pauses. While it thinks or writes, it goes on.">
             <input className="input mono" type="number" min={1} max={120} value={Math.round(draft.investigation.timeoutMs / 60_000)} onChange={(e) => set('investigation', { timeoutMs: Number(e.target.value) * 60_000 })} />
           </Field>
         </section>

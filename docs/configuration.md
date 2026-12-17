@@ -120,15 +120,22 @@ Reset drop it.
   agent's own conversation are deleted afterwards.
 - It may read and search in that folder only. Commands, edits, the web, sub-agents and other
   folders are denied, whatever opencode's own configuration allows.
-- It answers for 20 changes at a time. An answer that names an item outside the change's
-  candidates is refused and asked for once more.
-- While it runs, one line shows the newest step and how long ago it was; **Steps** lists them all:
-  commits compared, files read, the model's thoughts in short, answers, refusals. More detail of
-  the same run is behind its ref in Diagnostics.
-- When the model's provider refuses for its quota or rate limit, opencode tries again a few times
-  by itself. After that, or when the provider asks for a wait longer than 90 seconds, the run
-  **pauses** and keeps every decision. **Continue** asks only about what is left; the model or its
-  key can be changed first. The same after Stop, a timeout or a failure.
+- It is asked about a few changes at a time (Settings, 8 at first) and writes one answer per line.
+  Each answer counts the moment it is written, so nothing decided is lost when a run breaks off.
+  An answer that names an item outside the change's candidates is refused and asked for once more.
+- While it runs, one line says what the model does and how long ago its last sign was. **Steps**
+  shows the inside: its thoughts and its answers word by word as it writes them, the files it
+  reads, each refusal; "Show all" opens a whole thought, question or reply.
+- "Waiting for the model's first word" means the question was sent and nothing came back: the model
+  is queued, reading, or not reachable. A quota refusal looks different: it is shown at once, with
+  its reason and the time of the next try. **Test the model** asks one short question and says how
+  fast the model answers.
+- The run **pauses** and keeps every decision when the provider refuses for its quota (after
+  opencode's own five tries, or at once when it asks for a wait longer than 90 seconds), when
+  there is no sign of the model for the patience set in Settings, at Stop, or at a failure.
+  **Continue** asks only about what is left; the model or its key can be changed first. While the
+  model thinks or writes, no time limit counts. opencode's own five minute limits are turned off
+  for the provider in use.
 - An item's number opens it in Review items; Back returns to the same spot.
 - **Suggestions** lists them with the agent's reason. The export takes the ticked ones.
   At first those are ticked that fill what the rules left open; an answer against a rule, and an
@@ -139,9 +146,10 @@ Reset drop it.
 - Drawings are seen only through the texts in them; a drawing follows its texts.
 
 Settings › Investigation: the program (a name on the PATH or a full path), the model
-(`provider/model`, empty for opencode's default) and the time limit of one batch. The
-document's text goes to that model: choose one that is allowed to read it. Written against
-opencode 1.19.6; **Save and test connections** shows the version found.
+(`provider/model`, empty for opencode's default), how many changes one question holds, and the
+patience with a silent model. The
+document's text goes to that model: choose one that is allowed to read it. Tried with
+opencode 1.19.6, which runs as a local server on 127.0.0.1 with a new password each time; **Save and test connections** shows the version found.
 
 ## Reset
 

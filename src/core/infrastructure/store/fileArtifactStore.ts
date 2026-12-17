@@ -56,7 +56,12 @@ export class FileArtifactStore implements ArtifactStore {
 
   async release(scratchPath: string): Promise<void> {
     if (!path.resolve(scratchPath).startsWith(path.resolve(this.root, 'scratch'))) return;
-    await rm(scratchPath, { recursive: true, force: true });
+    try {
+      await rm(scratchPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      // Windows: another program still holds a file or the folder. The next Reset or start clears it.
+      log.warn('scratch.left', 'A temporary folder could not be deleted', { folder: scratchPath, code: (error as NodeJS.ErrnoException).code, error: (error as Error).message });
+    }
   }
 
   scratchPath(scratchPath: string, name: string): string {

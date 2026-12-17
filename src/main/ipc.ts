@@ -92,6 +92,8 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
       return null;
     },
     investigation: () => core.investigationView(),
+    investigationLive: () => core.investigationLive(),
+    testModel: () => core.testModel(),
     useSuggestions: (documentId: string, numbers: number[], used: boolean) => core.useSuggestions(documentId, numbers, used),
     discardInvestigation: () => core.discardInvestigation(),
     restoreInvestigation: (text: string) => core.restoreInvestigation(text),

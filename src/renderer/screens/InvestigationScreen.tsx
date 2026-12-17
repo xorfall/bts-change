@@ -9,15 +9,15 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ErrorView, InvestigatedDocument, InvestigationStep, InvestigationView, JobView } from '../../shared/api.ts';
+import type { ErrorView, InvestigatedDocument, InvestigationLive, InvestigationStep, InvestigationView, JobView, ModelTest } from '../../shared/api.ts';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
 import { Button, Empty, Tabs } from '../components/ui.tsx';
 import { call, useCall } from '../lib/api.ts';
 import { itemsText, plural } from '../lib/format.ts';
-import type { InvestigationState } from '../lib/investigation.ts';
+import { useLive, type InvestigationState } from '../lib/investigation.ts';
 import type { Navigator } from '../lib/navigation.ts';
-import { INVESTIGATED_WORDS, RUN_WORDS } from '../lib/states.ts';
+import { INVESTIGATED_WORDS, LIVE_WORDS, RUN_WORDS } from '../lib/states.ts';
 import { ExportDialog } from './ExportDialog.tsx';
 import { isOpenSuggestion, SuggestionReview } from './SuggestionReview.tsx';
 
@@ -57,18 +57,42 @@ const Elapsed = ({ view }: { view: InvestigationView }) => {
   return <span className="mono investigation-clock" title="Time of this run">{clock(seconds)}</span>;
 };
 
-/** The line that proves it is alive: where it is, the newest step, how long ago that was. */
-const LiveLine = ({ view, active, onSteps }: { view: InvestigationView; active: InvestigatedDocument | null; onSteps: () => void }) => {
+/** "Waiting for the model's first word", with the reason and the next try after a refusal. */
+const liveWords = (live: InvestigationLive): string => (live.kind === 'refused' && live.until
+  ? `${LIVE_WORDS.refused.label}: ${live.text}. Try ${live.attempt + 1} at ${timeOf(live.until)}` : LIVE_WORDS[live.kind].label);
+
+/** The line that proves it is alive: where it is, what the model does, how long ago its last
+ * word came. While there is no word yet it counts up instead. */
+const LiveLine = ({ view, active, live, onSteps }: { view: InvestigationView; active: InvestigatedDocument | null; live: InvestigationLive | null; onSteps: () => void }) => {
   const last = view.steps[view.steps.length - 1] ?? null;
-  const quiet = useSeconds(last?.at ?? view.startedAt, null);
+  const quiet = useSeconds(live?.lastAt ?? last?.at ?? view.startedAt, null);
   return (
     <div className="investigation-live" role="status">
-      <Mark kind={quiet > QUIET_SECONDS ? 'warn' : 'running'} />
+      <Mark kind={quiet > QUIET_SECONDS ? 'warn' : live ? LIVE_WORDS[live.kind].mark : 'running'} />
       {active ? <span className="mono investigation-live-doc">{active.name}</span> : null}
       {active?.batch ? <span className="ui-num">Batch {active.batch.no} of {active.batch.of}</span> : null}
-      <span className="investigation-live-step">{last?.text ?? 'Looking for opencode'}</span>
+      <span className="investigation-live-step">{live ? liveWords(live) : last?.text ?? 'Looking for opencode'}</span>
       <span className="ui-muted ui-num investigation-live-ago">{quiet > QUIET_SECONDS ? `no sign for ${clock(quiet)}` : quiet < 2 ? 'now' : `${quiet} s ago`}</span>
       <button type="button" className="link-btn" onClick={onSteps}>Steps ›</button>
+    </div>
+  );
+};
+
+/** What the model is thinking or writing, word by word; its end stays in view. */
+const Now = ({ live }: { live: InvestigationLive }) => {
+  const box = useRef<HTMLPreElement>(null);
+  const seconds = useSeconds(live.since, null);
+  useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [live.text]);
+  return (
+    <div className="investigation-now">
+      <div className="change-line">
+        <Mark kind={LIVE_WORDS[live.kind].mark} label={liveWords(live)} />
+        <span className="ui-muted ui-num">{clock(seconds)}{live.chars && live.kind !== 'refused' ? ` · ${live.chars.toLocaleString('en')} characters` : ''}</span>
+      </div>
+      {live.kind === 'asked' && seconds > QUIET_SECONDS ? (
+        <span className="ui-muted">The question was sent and nothing came back yet. The model is queued, reading the question, or not reachable. A quota refusal would show here at once.</span>
+      ) : null}
+      {live.text && live.kind !== 'refused' ? <pre ref={box} className="investigation-words ui-selectable">{live.text}</pre> : null}
     </div>
   );
 };
@@ -77,14 +101,30 @@ const STEP_MARKS: Record<InvestigationStep['kind'], ReactNode> = {
   work: <Mark kind="none" />, model: <Mark kind="running" />, tool: <Mark kind="none" />, thought: <Mark kind="unknown" />, answer: <Mark kind="ok" />, refused: <Mark kind="warn" />, problem: <Mark kind="warn" />,
 };
 
-/** What happened, oldest first. Follows its end only while the end is in view. */
-const Steps = ({ steps, running }: { steps: readonly InvestigationStep[]; running: boolean }) => {
+const Step = ({ step: s }: { step: InvestigationStep }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={`investigation-step is-${s.kind}`}>
+      <span className="mono ui-faint">{timeOf(s.at)}</span>
+      {STEP_MARKS[s.kind]}
+      <div className="investigation-step-text">
+        <span className="ui-selectable">{s.text}</span>
+        {s.detail ? <button type="button" className="link-btn" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show all ›'}</button> : null}
+        {open ? <pre className="investigation-words ui-selectable">{s.detail}</pre> : null}
+      </div>
+    </div>
+  );
+};
+
+/** What happened, oldest first, and at the end what the model does now. Follows its end only
+ * while the end is in view. */
+const Steps = ({ steps, live, running }: { steps: readonly InvestigationStep[]; live: InvestigationLive | null; running: boolean }) => {
   const box = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);
   const last = steps[steps.length - 1]?.no;
   useEffect(() => {
     if (following) box.current?.scrollTo({ top: box.current.scrollHeight });
-  }, [last, following]);
+  }, [last, following, live?.kind, live?.chars]);
   if (!steps.length) return <Empty title="No step yet">{running ? 'This document waits for its turn.' : 'The steps of the next run appear here as they happen.'}</Empty>;
   return (
     <div className="investigation-steps-frame">
@@ -93,15 +133,23 @@ const Steps = ({ steps, running }: { steps: readonly InvestigationStep[]; runnin
         // A hidden place measures as nothing: that is no scrolling by the user.
         if (b.clientHeight) setFollowing(b.scrollHeight - b.scrollTop - b.clientHeight < FOLLOW_PX);
       }}>
-        {steps.map((s) => (
-          <div key={s.no} className={`investigation-step is-${s.kind}`}>
-            <span className="mono ui-faint">{timeOf(s.at)}</span>
-            {STEP_MARKS[s.kind]}
-            <span className="ui-selectable">{s.text}</span>
-          </div>
-        ))}
+        {steps.map((s) => <Step key={s.no} step={s} />)}
+        {live ? <Now live={live} /> : null}
       </div>
       {following ? null : <button type="button" className="ui-btn investigation-latest" onClick={() => setFollowing(true)}>Jump to latest</button>}
+    </div>
+  );
+};
+
+/** One short question to the model, with how fast it answered. */
+const ModelTestLine = ({ test }: { test: ModelTest | 'asking' }) => {
+  const [since] = useState(() => new Date().toISOString());
+  const seconds = useSeconds(since, null);
+  return (
+    <div className="toolbar-note" role="status">
+      {test === 'asking' ? <Mark kind="running" label={`Asking the model one short question · ${clock(seconds)}`} />
+        : test.error ? <ErrorNotice error={test.error} />
+          : <Mark kind="ok" label={`The model answers: first word after ${((test.firstWordMs ?? test.totalMs) / 1000).toFixed(1)} s, done after ${(test.totalMs / 1000).toFixed(1)} s`} />}
     </div>
   );
 };
@@ -121,6 +169,8 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
   const found = new Map((view?.documents ?? []).map((d) => [d.documentId, d]));
   const chosen = documents.filter((d) => !left.has(d.id));
   const running = view?.state === 'running';
+  const live = useLive(running && visible);
+  const [test, setTest] = useState<ModelTest | 'asking' | null>(null);
   const active = view?.documents.find((d) => d.state === 'preparing' || d.state === 'asking') ?? null;
   const unfinished = running ? [] : (view?.documents ?? []).filter((d) => d.state !== 'done' && documents.some((x) => x.id === d.documentId));
   const changesLeft = unfinished.reduce((sum, d) => sum + (d.total === null ? 0 : d.total - d.decided), 0);
@@ -139,12 +189,13 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
 
   const otherJob = jobs.current && jobs.current.kind !== 'investigate' ? jobs.current.label : null;
   const unavailable = agent.data?.available === false ? agent.data.reason : null;
-  const cannot = asking || running || Boolean(otherJob) || !agent.data?.available;
+  const cannot = asking || running || test === 'asking' || Boolean(otherJob) || !agent.data?.available;
   const why = otherJob ? `${otherJob} is running` : unavailable ?? undefined;
 
   const start = async (ids: readonly string[], mode: 'new' | 'continue'): Promise<void> => {
     setError(null);
     setConfirming(null);
+    setTest(null);
     setAsking(true);
     if (mode === 'new') setTab(null);
     const answer = await call('startInvestigation', [...ids], mode);
@@ -157,6 +208,11 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
     if (!next.delete(id)) next.add(id);
     return next;
   });
+  const testModel = async (): Promise<void> => {
+    setTest('asking');
+    const answer = await call('testModel');
+    setTest(answer.ok ? answer.value : { firstWordMs: null, totalMs: 0, error: answer.error });
+  };
   const openSettings = (): void => nav.push({ place: 'settings' });
 
   const run = RUN_WORDS[view?.state ?? 'idle'];
@@ -184,6 +240,7 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
             </>
           ) : (
             <>
+              <Button kind="ghost" disabled={cannot} title="One short question: does the model answer, and how fast?" onClick={() => void testModel()}>Test the model</Button>
               {view?.documents.length ? <Button kind="ghost" onClick={() => setConfirming('discard')}>Discard…</Button> : null}
               <Button kind={kept ? 'default' : 'primary'} disabled={cannot || !chosen.length} title={why} onClick={() => (keptOfChosen ? setConfirming('over') : void start(chosen.map((d) => d.id), 'new'))}>
                 {keptOfChosen ? 'Start over with' : 'Investigate'} {plural(chosen.length, 'document')}
@@ -193,7 +250,8 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
           )}
         </span>
       </div>
-      {running && view ? <LiveLine view={view} active={active} onSteps={() => { setTab('steps'); nav.replace({ investigationDocument: null }); }} /> : null}
+      {test && !running ? <ModelTestLine key={String(test === 'asking')} test={test} /> : null}
+      {running && view ? <LiveLine view={view} active={active} live={live} onSteps={() => { setTab('steps'); nav.replace({ investigationDocument: null }); }} /> : null}
       {unfinished.length && !confirming && view ? (
         <div className="notice notice-warn investigation-pause" role="status">
           <div className="notice-head">
@@ -244,7 +302,7 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
           <section className="ai-focus" aria-label={shownName}>
             <div className="investigation-title"><strong className="mono">{shownName}</strong>{shown?.error ? <ErrorNotice error={shown.error} compact /> : null}</div>
             <Tabs<Tab> active={showing} onChange={setTab} tabs={[{ key: 'suggestions', label: 'Suggestions', count: shown?.suggestions.filter(isOpenSuggestion).length ?? 0 }, { key: 'steps', label: 'Steps', count: steps.length }]} />
-            {showing === 'steps' ? <Steps key={shownId ?? ''} steps={steps} running={running} /> : shown?.suggestions.length ? (
+            {showing === 'steps' ? <Steps key={shownId ?? ''} steps={steps} live={live?.documentId === shownId ? live : null} running={running} /> : shown?.suggestions.length ? (
               <div className="investigation-body">
                 <SuggestionReview key={`${shown.documentId}-${view?.steps[0]?.no ?? 0}`} document={shown} onUse={(numbers, used) => investigation.use(shown.documentId, numbers, used)}
                   onEnter={(no, text) => investigation.enter(shown.documentId, no, text)} onOpenItem={(itemKey) => nav.push({ place: 'review', reviewItem: itemKey })} />

@@ -26,7 +26,7 @@ import { buildDocx } from '../unit/docx/docxBuilder.ts';
 const PATH = 'docs/ABC.docx';
 const AT = '2026-12-17T10:00:00.000Z';
 const repo: RepoRef = { projectKey: 'DOC', slug: 'documents', name: 'documents', url: '' };
-const settings: Settings = { ...defaultSettings(), titlePattern: { ...defaultSettings().titlePattern, prefix: 'Sample Review', docTypes: ['ABC'] }, compare: { ...defaultSettings().compare, engine: 'openxml' } };
+const settings: Settings = { ...defaultSettings(), titlePattern: { ...defaultSettings().titlePattern, prefix: 'Sample Review', docTypes: ['ABC'] }, compare: { ...defaultSettings().compare, engine: 'openxml' }, investigation: { ...defaultSettings().investigation, batch: 20 } };
 
 const TEXTS: Record<string, [string, string, string]> = {
   c0: ['The scope is narrow.', 'Inputs are listed.', 'Outputs are stored.'],
@@ -63,13 +63,21 @@ class ScriptedAgent implements Investigator {
     return { available: true, reason: 'found', version: '1' };
   }
 
-  async ask({ folder, prompt, signal }: Parameters<Investigator['ask']>[0]) {
+  /** Texts written before a reply fails. */
+  partial = '';
+
+  close() {}
+
+  async ask({ folder, prompt, signal, onText }: Parameters<Investigator['ask']>[0]) {
     this.prompts.push(prompt);
     this.files = Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(path.join(folder, name), 'utf8')]));
     this.onAsk();
     if (signal.aborted) throw new AppError('E-AGT-005');
     const reply = this.replies.shift() ?? '';
-    if (reply instanceof Error) throw reply;
+    if (reply instanceof Error) {
+      onText(this.partial);
+      throw reply;
+    }
     return { text: reply, session: 'ses_1', usage: { modelCalls: 1, tokens: 100 } };
   }
 
@@ -235,21 +243,23 @@ describe('investigateChanges', () => {
     deps = { ...deps, codeHost: { ...codeHost, fileAt } as CodeHost };
     await buildDocumentChanges(deps, settings, 'DEMO-1');
     const reply = (from: number, to: number): string => answers(...Array.from({ length: to - from + 1 }, (_, i): [number, string[]] => [from + i, ['AI-20']]));
-    const agent = new ScriptedAgent(reply(1, 20), new AppError('E-AGT-006', 'quota'), reply(21, 25));
+    // It had written the answers for 21 and 22 when it was refused.
+    const agent = new ScriptedAgent(reply(1, 20), new AppError('E-AGT-006', 'quota'), reply(23, 25));
+    agent.partial = `${reply(21, 22)} {"change":23,"items":["AI`;
     // Act
     const first = await investigate(agent);
     const paused = board.view();
     const second = await investigate(agent, undefined, 'continue');
     const after = board.view();
     // Assert
-    expect(first).toEqual({ paused: true, summary: 'Paused: 20 suggestions, 0 of 1 document done' });
-    expect(paused).toMatchObject({ state: 'paused', reason: { code: 'E-AGT-006' }, documents: [{ state: 'paused', total: 25, decided: 20 }] });
+    expect(first).toEqual({ paused: true, summary: 'Paused: 22 suggestions, 0 of 1 document done' });
+    expect(paused).toMatchObject({ state: 'paused', reason: { code: 'E-AGT-006' }, documents: [{ state: 'paused', total: 25, decided: 22 }] });
     expect(failures).toEqual([]);
     expect(second.summary).toBe('25 suggestions, 1 of 1 document done');
     expect(agent.prompts).toHaveLength(3);
-    expect(agent.prompts[2]).toContain('Decide for these 5 changes');
+    expect(agent.prompts[2]).toContain('Decide for these 3 changes');
     expect(after).toMatchObject({ state: 'done', reason: null, documents: [{ state: 'done', total: 25, decided: 25 }] });
-    expect(after.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['25 changes to decide in 2 batches', '5 changes to decide in 1 batch; 20 decided before']));
+    expect(after.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['25 changes to decide in 2 batches', '3 changes to decide in 1 batch; 22 decided before']));
   });
 
   it('should put the user\'s own items first, over the rule and the agent, also after starting over', async () => {

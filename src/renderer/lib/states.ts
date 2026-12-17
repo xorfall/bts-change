@@ -1,6 +1,6 @@
 /** Words and marks for states, in one table each (one word per state everywhere). */
 
-import type { FindingRow, InvestigatedDocument, InvestigationView } from '../../shared/api.ts';
+import type { FindingRow, InvestigatedDocument, InvestigationLive, InvestigationView } from '../../shared/api.ts';
 import type { MarkKind } from '../components/Mark.tsx';
 
 export const DOCUMENT_STATE: Record<FindingRow['documentState'], { mark: MarkKind; label: string }> = {
@@ -73,6 +73,16 @@ export const RUN_WORDS: Record<InvestigationView['state'], { mark: MarkKind; lab
   paused: { mark: 'warn', label: 'Paused' },
   stopped: { mark: 'warn', label: 'Stopped by you' },
   done: { mark: 'ok', label: 'Finished' },
+};
+
+/** What the model does at this moment. */
+export const LIVE_WORDS: Record<InvestigationLive['kind'], { mark: MarkKind; label: string }> = {
+  starting: { mark: 'running', label: 'Starting opencode' },
+  asked: { mark: 'running', label: "Waiting for the model's first word" },
+  reading: { mark: 'running', label: 'The model begins to answer' },
+  thinking: { mark: 'running', label: 'Thinking' },
+  writing: { mark: 'running', label: 'Writing its answers' },
+  refused: { mark: 'warn', label: 'The provider refused' },
 };
 
 /** How sure the investigation's agent was. */

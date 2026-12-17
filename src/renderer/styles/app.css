@@ -344,6 +344,9 @@ html[lang] { text-transform: none; }
 .investigation-steps { overflow: auto; min-height: 0; flex: 1 1 auto; padding: var(--space-2) var(--space-4) var(--space-4); }
 .investigation-step { display: grid; grid-template-columns: 8ch 16px minmax(0, 1fr); gap: var(--space-2); align-items: baseline; padding: 3px 0; overflow-wrap: anywhere; }
 .investigation-step.is-thought > :last-child, .investigation-step.is-model > :last-child { color: var(--ink-muted); }
+.investigation-step-text { min-width: 0; display: flex; flex-wrap: wrap; gap: 2px var(--space-2); align-items: baseline; }
+.investigation-now { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--hairline); display: flex; flex-direction: column; gap: var(--space-2); }
+.investigation-words { flex: 1 1 100%; margin: 0; padding: 10px 12px; max-height: 320px; overflow: auto; background: var(--surface-subtle); border-radius: var(--radius-sm); font: 400 12px/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .investigation-latest { position: absolute; right: var(--space-4); bottom: var(--space-3); }
 .export-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
 .export-row > input { margin: 2px 0 0; }

@@ -5,48 +5,81 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InvestigatorEvent } from '../../../src/core/application/ports.ts';
+import type { InvestigatorEvent, LiveState } from '../../../src/core/application/ports.ts';
 import { defaultSettings, settingsSchema } from '../../../src/core/application/settings.ts';
-import { EventReader, findProgram, launchOf, opencodeConfig, OpencodeInvestigator } from '../../../src/core/infrastructure/agent/opencode.ts';
+import { findProgram, isQuota, launchOf, opencodeConfig, OpencodeInvestigator } from '../../../src/core/infrastructure/agent/opencode.ts';
 
 const FAKE = fileURLToPath(new URL('../../../tools/fake-agent/opencode.mjs', import.meta.url));
 const onWindows = process.platform === 'win32';
 let dir: string;
 let logFile: string;
 
-const agent = (extra: object = {}): OpencodeInvestigator => new OpencodeInvestigator({ ...defaultSettings().investigation, program: FAKE, ...extra });
 let events: InvestigatorEvent[] = [];
+let live: LiveState[] = [];
+let texts: string[] = [];
+let agents: OpencodeInvestigator[] = [];
+const agent = (extra: object = {}): OpencodeInvestigator => {
+  const made = new OpencodeInvestigator({ ...defaultSettings().investigation, program: FAKE, ...extra });
+  agents.push(made);
+  return made;
+};
+const QUESTION = '## Change 3\nCandidates: AI-1, AI-2\n\n## Change 4\nCandidates: AI-1, AI-2\n\n## Change 5\nCandidates: AI-1, AI-2\n';
 const ask = (a: OpencodeInvestigator, signal = new AbortController().signal, session: string | null = null) =>
-  a.ask({ folder: dir, instructions: 'Orders', prompt: '## Change 3\nCandidates: AI-1, AI-2\n', session, signal, onEvent: (e) => events.push(e) });
-const starts = (): { args: string[]; cwd: string; pwd: string; config: string | null; prompt?: string }[] => readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as never);
+  a.ask({ folder: dir, instructions: 'Orders', prompt: QUESTION, session, signal, onEvent: (e) => events.push(e), onLive: (l) => live.push(l), onText: (t) => texts.push(t) });
+interface Line { start?: string[]; cwd?: string; config?: { provider?: unknown }; request?: string; folder?: string; body?: Record<string, unknown> | null }
+const lines = (): Line[] => readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Line);
 
 beforeEach(() => {
   events = [];
-  dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'bts-agent-')));
+  live = [];
+  texts = [];
+  agents = [];
+  dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'bts agent ğ-')));
   logFile = path.join(os.tmpdir(), `${path.basename(dir)}.log`);
   vi.stubEnv('FAKE_AGENT_LOG', logFile);
 });
 afterEach(() => {
+  for (const a of agents) a.close();
   vi.unstubAllEnvs();
   rmSync(dir, { recursive: true, force: true });
   rmSync(logFile, { force: true });
 });
 
 describe.skipIf(onWindows)('OpencodeInvestigator', () => {
-  it('should ask in the folder, through standard input, with our own agent', async () => {
+  it('should ask our own agent in the folder and tell every word as it is written', async () => {
     // Act
-    const reply = await ask(agent({ model: 'local/deep-model' }));
+    const reply = await ask(agent({ model: 'local/deep/model' }));
     // Assert
-    const [start] = starts();
-    expect(start?.args).toEqual(['run', '--format', 'json', '--thinking', '--agent', 'change-investigator', '--title', 'change-investigation', '--model', 'local/deep-model']);
-    expect([start?.cwd, start?.pwd]).toEqual([dir, dir]);
-    expect(start?.prompt).toContain('## Change 3');
-    expect(reply.session).toBe('ses_demo');
-    expect(reply.text).toContain('"answers"');
+    const prompt = lines().find((l) => l.request?.endsWith('prompt_async'));
+    expect(lines()[0]?.start).toEqual(['serve', '--hostname', '127.0.0.1', '--port', '0', '--no-mdns']);
+    expect(lines()[0]?.cwd).not.toBe(dir);
+    expect(prompt?.folder).toBe(dir);
+    expect(prompt?.body).toEqual({ agent: 'change-investigator', model: { providerID: 'local', modelID: 'deep/model' }, parts: [{ type: 'text', text: QUESTION }] });
     expect(reply.usage).toEqual({ modelCalls: 1, tokens: 5000 });
-    expect(events.map((e) => [e.kind, e.text])).toEqual([
-      ['model', 'Waiting for the model (demo-model)'], ['thought', 'The comments speak of inputs and outputs; the commit names one of them.'], ['tool', 'Read items.md'],
-    ]);
+    expect(reply.text.trim().split('\n')).toHaveLength(3);
+    expect(events.map((e) => e.kind)).toEqual(['thought', 'tool']);
+    expect(events[1]?.text).toBe('Read items.md');
+    expect(live.map((l) => l.kind).filter((kind, i, all) => kind !== all[i - 1])).toEqual(['starting', 'asked', 'reading', 'thinking', 'writing', 'asked']);
+    expect(texts.length).toBeGreaterThan(10);
+    expect(texts.every((t) => !t.includes('## Change'))).toBe(true);
+  });
+
+  it('should turn opencode\'s own time limits off for the provider in use', async () => {
+    await ask(agent({ model: 'local/m' }));
+    await ask(agent());
+    const off = (name: string) => ({ [name]: { options: { headerTimeout: false, chunkTimeout: false } } });
+    // The second one learns the provider from opencode's configuration and starts again with it.
+    expect(lines().filter((l) => l.start).map((l) => l.config?.provider)).toEqual([off('local'), undefined, off('demo')]);
+  });
+
+  it('should go on in the same conversation and the same server, and delete it', async () => {
+    const a = agent({ model: 'local/m' });
+    const first = await ask(a);
+    const second = await ask(a, undefined, first.session);
+    await a.forget(dir, second.session as string);
+    expect(second.session).toBe(first.session);
+    expect(lines().filter((l) => l.start)).toHaveLength(1);
+    expect(lines().at(-1)?.request).toBe(`DELETE /session/${first.session}`);
   });
 
   it('should report its version, or why it cannot be used', async () => {
@@ -54,36 +87,38 @@ describe.skipIf(onWindows)('OpencodeInvestigator', () => {
     expect(await agent({ program: 'no-such-agent' }).availability()).toMatchObject({ available: false, reason: 'no-such-agent is not on the PATH of this app' });
   });
 
-  it('should fail with the agent\'s own words when the model fails', async () => {
-    vi.stubEnv('FAKE_AGENT_MODE', 'error');
-    await expect(ask(agent())).rejects.toMatchObject({ code: 'E-AGT-002', detail: 'The model refused the key' });
+  it.each([
+    ['error', 'E-AGT-002', 'The model refused the key'],
+    ['quota', 'E-AGT-006', 'You exceeded your current quota'],
+    ['quota-wait', 'E-AGT-006', 'You exceeded your current quota. The provider asks to wait 120 min'],
+    ['hang', 'E-AGT-003', 'no sign of the model'],
+    ['cut', 'E-AGT-003', 'no sign of the model'],
+    ['die', 'E-AGT-002', 'opencode ended by itself'],
+  ])('should end with its reason when the agent is in state "%s"', async (mode, code, detail) => {
+    vi.stubEnv('FAKE_AGENT_MODE', mode);
+    await expect(ask(agent({ model: 'local/m', timeoutMs: 400 }))).rejects.toMatchObject({ code, detail: expect.stringContaining(detail) });
+    if (mode === 'cut') expect(texts.at(-1)?.trim().split('\n')).toHaveLength(2);
+    if (mode.startsWith('quota')) expect(live.find((l) => l.kind === 'refused')?.until).toMatch(/^20/);
   });
 
-  it('should tell a quota refusal apart and show each refusal as it happens', async () => {
-    vi.stubEnv('FAKE_AGENT_MODE', 'quota');
-    await expect(ask(agent())).rejects.toMatchObject({ code: 'E-AGT-006', detail: 'You exceeded your current quota' });
-    expect(events.filter((e) => e.kind === 'refused')).toHaveLength(2);
-    expect(events[1]?.text).toContain('You exceeded your current quota (429)');
+  it('should not count time while the model writes', async () => {
+    vi.stubEnv('FAKE_AGENT_DELAY_MS', '1600');
+    await expect(ask(agent({ model: 'local/m', timeoutMs: 700 }))).resolves.toMatchObject({ usage: { modelCalls: 1 } });
   });
 
-  it('should not wait in silence when the provider asks for a long wait', async () => {
-    vi.stubEnv('FAKE_AGENT_MODE', 'quota-wait');
-    await expect(ask(new OpencodeInvestigator({ ...defaultSettings().investigation, program: FAKE }, 300))).rejects.toMatchObject({ code: 'E-AGT-006' });
+  it('should refuse a permission question instead of waiting for ever', async () => {
+    vi.stubEnv('FAKE_AGENT_MODE', 'ask');
+    await ask(agent({ model: 'local/m' }));
+    expect(lines().find((l) => l.request?.includes('/permissions/'))?.body).toEqual({ response: 'reject' });
   });
 
-  it('should end the process when it is stopped or takes too long', async () => {
-    // Arrange
+  it('should abort the question when it is stopped', async () => {
     vi.stubEnv('FAKE_AGENT_MODE', 'hang');
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 300);
-    // Act / Assert
-    await expect(ask(agent(), controller.signal)).rejects.toMatchObject({ code: 'E-AGT-005' });
-    await expect(ask(agent({ timeoutMs: 300 }))).rejects.toMatchObject({ code: 'E-AGT-003' });
-  });
-
-  it('should delete the conversation', async () => {
-    await agent().forget(dir, 'ses_demo');
-    expect(starts()[0]?.args).toEqual(['session', 'delete', 'ses_demo']);
+    setTimeout(() => controller.abort(), 400);
+    await expect(ask(agent({ model: 'local/m' }), controller.signal)).rejects.toMatchObject({ code: 'E-AGT-005' });
+    // The conversation began with this question, so it goes with it.
+    expect(lines().slice(-2).map((l) => l.request?.replace(/ses_\d+/, ':id'))).toEqual(['POST /session/:id/abort', 'DELETE /session/:id']);
   });
 });
 
@@ -130,26 +165,9 @@ describe('finding and starting the program', () => {
   });
 });
 
-describe('EventReader', () => {
-  it('should read texts, tools and errors and skip other lines', () => {
-    // Arrange
-    const seen: string[] = [];
-    const reader = new EventReader((e) => seen.push(`${e.kind}: ${e.text}`));
-    // Act
-    for (const line of ['! agent "x" not found', '{broken', '{"type":"text","sessionID":"ses_1","part":{"text":"A"}}', '{"type":"tool_use","sessionID":"ses_1","part":{"tool":"bash","state":{"status":"error"}}}',
-      '{"type":"tool_use","part":{"tool":"read","state":{"status":"completed","input":{"filePath":"C:\\\\data\\\\scratch\\\\x\\\\document.md","offset":2001}}}}', '{"type":"error","sessionID":"ses_1","error":{"name":"X"}}']) reader.output(line);
-    // Assert
-    expect([reader.texts, reader.session, reader.errors, reader.quota]).toEqual([['A'], 'ses_1', ['X'], false]);
-    expect(seen).toEqual(['tool: Tried the tool "bash": refused or failed', 'tool: Read document.md from line 2001']);
-  });
-
-  it('should tell quota from another refusal in the log', () => {
-    const reader = new EventReader();
-    const line = (error: string): string => `timestamp=x level=ERROR run=1 message="stream error" providerID=p modelID=m small=false error.error=${error}`;
-    expect(reader.logged(line('"AI_APICallError: Rate limit reached for requests"'))).toBe('quota');
-    expect(reader.logged(line('"AI_APICallError: Insufficient Balance"'))).toBe('quota');
-    expect(reader.logged(line('"AI_APICallError: Service Unavailable"'))).toBeNull();
-    expect(reader.logged('timestamp=x level=INFO message=stream modelID=m small=true')).toBeNull();
-    expect(reader.logged('timestamp=x level=INFO message=stream modelID=m small=false')).toBe('asking');
+describe('isQuota', () => {
+  it('should tell quota from another refusal', () => {
+    expect(['Rate limit reached for requests', 'Insufficient Balance', 'HTTP 429', 'usage limit'].every(isQuota)).toBe(true);
+    expect(['Service Unavailable', 'connection refused', 'SSE read timed out'].some(isQuota)).toBe(false);
   });
 });

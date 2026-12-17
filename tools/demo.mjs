@@ -48,7 +48,7 @@ const electron = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['elect
     FAKE_AGENT_DELAY_MS: process.env.FAKE_AGENT_DELAY_MS ?? '3000',
     // These questions of a data folder are refused for quota, to show the pause.
     FAKE_AGENT_STATE: path.join(data, 'fake-agent-count'),
-    FAKE_AGENT_QUOTA_AT: process.env.FAKE_AGENT_QUOTA_AT ?? '2,5',
+    FAKE_AGENT_QUOTA_AT: process.env.FAKE_AGENT_QUOTA_AT ?? '3,7',
     BTS_CHANGE_SEED: JSON.stringify(seed),
     ...(screens ? { BTS_CHANGE_SCREENS: path.resolve(root, process.env.SCREENS_DIR ?? 'screens'), BTS_CHANGE_PICK_FILE: sampleFile } : {}),
   },

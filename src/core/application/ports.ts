@@ -91,6 +91,21 @@ export interface InvestigatorEvent {
    * reasoning; refused: the model's provider refused a request (the agent tries again itself). */
   readonly kind: 'model' | 'tool' | 'thought' | 'refused';
   readonly text: string;
+  /** The whole of what `text` says in short; null: there is no more. */
+  readonly detail: string | null;
+}
+
+/**
+ * What the agent does at this very moment:
+ *   starting  the agent itself starts            asked     the model has not begun to answer
+ *   reading   the model began, no word yet       thinking  its thoughts, as far as written
+ *   writing   its answer, as far as written      refused   the provider refused; tried again at `until`
+ */
+export interface LiveState {
+  readonly kind: 'starting' | 'asked' | 'reading' | 'thinking' | 'writing' | 'refused';
+  readonly text: string;
+  readonly until: string | null;
+  readonly attempt: number;
 }
 
 export interface InvestigatorUsage {
@@ -113,9 +128,14 @@ export interface Investigator {
   /** `instructions`: the agent's standing orders. The agent may only read inside `folder`.
    * Throws E-AGT-001..004; E-AGT-005 when `signal` stopped it; E-AGT-006 when the model's
    * provider refuses for its quota. */
-  ask(request: { readonly folder: string; readonly instructions: string; readonly prompt: string; readonly session: string | null; readonly signal: AbortSignal; readonly onEvent: (event: InvestigatorEvent) => void }): Promise<InvestigatorReply>;
+  ask(request: { readonly folder: string; readonly instructions: string; readonly prompt: string; readonly session: string | null; readonly signal: AbortSignal;
+    readonly onEvent: (event: InvestigatorEvent) => void; readonly onLive: (state: LiveState) => void;
+    /** Everything answered so far, at every new word: an answer counts as soon as it is written. */
+    readonly onText: (text: string) => void }): Promise<InvestigatorReply>;
   /** Deletes the agent's own record of a conversation. Never throws: a failure is logged. */
   forget(folder: string, session: string): Promise<void>;
+  /** Ends the agent's own program. */
+  close(): void;
 }
 
 /** Keeps the latest investigation over a restart. Never throws: a failure is logged. */

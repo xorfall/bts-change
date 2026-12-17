@@ -5,7 +5,8 @@
  * For each chosen document: prepare it exactly as the export does (documentExport.ts), write
  * what is known into a folder as plain text (investigationFiles.ts), and ask the agent in
  * batches whose each open change is. Every answer is checked: only an asked change, only its
- * own candidates (domain/agentAnswer.ts); a reply that fails is sent back once.
+ * own candidates (domain/agentAnswer.ts); a reply that fails is sent back once. An answer counts
+ * the moment it is written, so a run that breaks off in the middle of a batch keeps it.
  *
  * What comes out are SUGGESTIONS, kept in memory only (investigationBoard.ts); an export takes
  * those that are ticked. Ticked at first are the answers for changes the rules left open, unless
@@ -17,7 +18,7 @@
  * Either way a later run in mode "continue" asks only about what is not decided yet.
  */
 
-import { readAgentAnswers, type AgentAnswer } from '../domain/agentAnswer.ts';
+import { readAgentAnswers, type AgentAnswer, type AgentQuestion } from '../domain/agentAnswer.ts';
 import { isTextless } from '../domain/changeAttribution.ts';
 import { itemId, uniqueItems, type ItemRef } from '../domain/itemAssignment.ts';
 import { readItemEntry } from '../domain/itemEntry.ts';
@@ -35,8 +36,6 @@ import { LABEL_SEPARATOR, type DocumentTextReader, type Investigator } from './p
 import type { Settings } from './settings.ts';
 
 const log = getLogger('agent');
-/** Few enough that a small model still answers every one. */
-const BATCH = 20;
 /** The agent's own trouble: every further question would meet it too. */
 const PAUSES: readonly ErrorCode[] = ['E-AGT-001', 'E-AGT-002', 'E-AGT-003', 'E-AGT-006'];
 
@@ -74,8 +73,8 @@ class DocumentInvestigation {
     this.work = new DocumentExport(deps, settings, group, index);
   }
 
-  private step(kind: Parameters<InvestigationBoard['step']>[0], text: string): void {
-    this.board.step(kind, text, this.group.id);
+  private step(kind: Parameters<InvestigationBoard['step']>[0], text: string, detail: string | null = null): void {
+    this.board.step(kind, text, this.group.id, detail);
   }
 
   /** Prepares every file the export would write, then asks about what is not decided yet. */
@@ -97,7 +96,7 @@ class DocumentInvestigation {
       this.board.keepOnly(this.group.id, new Set(all.map((c) => c.id)));
       const left = open.map((o) => ({ ...o, asked: o.asked.filter((c) => !this.board.isDecided(this.group.id, c.id)) })).filter((o) => o.asked.length);
       const count = left.reduce((sum, o) => sum + o.asked.length, 0);
-      const batches = left.reduce((sum, o) => sum + Math.ceil(o.asked.length / BATCH), 0);
+      const batches = left.reduce((sum, o) => sum + Math.ceil(o.asked.length / this.settings.investigation.batch), 0);
       this.board.update(this.group.id, { state: 'asking', total: all.length });
       this.step('work', !all.length ? 'Nothing to decide: the rules settle every change'
         : `${plural(count, 'change')} to decide in ${plural(batches, 'batch', 'batches')}${count < all.length ? `; ${all.length - count} decided before` : ''}`);
@@ -112,51 +111,68 @@ class DocumentInvestigation {
 
   private async ask(prepared: PreparedDocument, asked: readonly PreparedChange[], nextBatch: () => void): Promise<void> {
     const folder = await this.deps.artifacts.scratch();
-    const sessions: string[] = [];
+    // One conversation for the document: what it has read once it need not read again.
+    let session: string | null = null;
+    const size = this.settings.investigation.batch;
     try {
       const all = this.work.itemsOfPlan(prepared.plan);
       const nameOf = (ref: ItemRef): string => this.work.nameOf(ref, all);
       const ruleOf = (c: PreparedChange): string => (c.items === null ? 'other work, no review item' : `${c.items.map(nameOf).join(LABEL_SEPARATOR) || 'not known'}${RULE_WORDS[c.basis]}`);
       const displayIds = await this.writeFiles(folder, prepared, all, nameOf, ruleOf);
-      for (let at = 0; at < asked.length; at += BATCH) {
+      for (let at = 0; at < asked.length; at += size) {
         this.signal.throwIfAborted();
         nextBatch();
-        const batch = asked.slice(at, at + BATCH).map((change): AskedChange => ({ change, candidates: change.candidates.map(nameOf), rule: ruleOf(change) }));
-        this.step('work', `Asking about ${plural(batch.length, 'change')}`);
-        const answers = await this.answersFor(folder, questionText(fileNameOf(this.group.path), batch, displayIds), batch, sessions);
-        for (const { change } of batch) this.decide(change, answers.get(change.change.seq), nameOf);
-        const found = [...answers.values()].filter((a) => a.items.length);
-        this.step('answer', `Answered ${answers.size} of ${batch.length}: ${found.filter((a) => a.confidence !== 'low').length} with an item, ${found.filter((a) => a.confidence === 'low').length} unsure, ${answers.size - found.length} not known`);
+        const batch = asked.slice(at, at + size).map((change): AskedChange => ({ change, candidates: change.candidates.map(nameOf), rule: ruleOf(change) }));
+        const items = uniqueItems(batch.flatMap((b) => b.change.candidates)).map((ref) => ({ label: nameOf(ref), item: this.index.item(ref) }));
+        const prompt = questionText(fileNameOf(this.group.path), batch, items, displayIds);
+        this.step('work', `Asking about ${plural(batch.length, 'change')}`, prompt);
+        session = await this.askBatch(folder, prompt, batch, session, nameOf, (id) => { session = id; });
       }
     } finally {
-      for (const session of sessions) await this.deps.investigator.forget(folder, session);
+      this.board.setLive(this.group.id, null);
+      if (session) await this.deps.investigator.forget(folder, session);
       await this.deps.artifacts.release(folder);
     }
   }
 
-  /** Asks once, and a second time in the same conversation for what could not be used. */
-  private async answersFor(folder: string, prompt: string, batch: readonly AskedChange[], sessions: string[]): Promise<Map<number, AgentAnswer>> {
-    const questions = batch.map((b) => ({ change: b.change.change.seq, candidates: b.candidates }));
+  /** Asks, deciding each change as its answer is written, and asks a second time in the same
+   * conversation for what was not answered. Returns the conversation. */
+  private async askBatch(folder: string, prompt: string, batch: readonly AskedChange[], begun: string | null, nameOf: (ref: ItemRef) => string, onSession: (id: string | null) => void): Promise<string | null> {
     const answers = new Map<number, AgentAnswer>();
-    let session: string | null = null;
+    const take = (text: string, questions: readonly AgentQuestion[]): readonly string[] => {
+      const read = readAgentAnswers(text, questions);
+      for (const answer of read.answers) {
+        if (JSON.stringify(answers.get(answer.change)) === JSON.stringify(answer)) continue;
+        answers.set(answer.change, answer);
+        const asked = batch.find((b) => b.change.change.seq === answer.change);
+        if (asked) this.decide(asked.change, answer, nameOf);
+      }
+      return read.problems;
+    };
+    let session = begun;
     let next = prompt;
     for (const last of [false, true]) {
+      const questions = batch.filter((b) => !answers.has(b.change.change.seq)).map((b) => ({ change: b.change.change.seq, candidates: b.candidates }));
       const reply = await this.deps.investigator.ask({
         folder, instructions: AGENT_PROMPT, prompt: next, session, signal: this.signal,
-        onEvent: (event) => this.step(event.kind, event.text),
+        onEvent: (event) => this.step(event.kind, event.text, event.detail),
+        onLive: (state) => this.board.setLive(this.group.id, state),
+        onText: (text) => { take(text, questions); },
       });
       this.board.addUsage(reply.usage);
       session = reply.session;
-      if (session && !sessions.includes(session)) sessions.push(session);
-      const read = readAgentAnswers(reply.text, questions);
-      for (const answer of read.answers) answers.set(answer.change, answer);
-      log.info('investigate.answers', 'The agent answered', { path: this.group.path, asked: questions.length, usable: answers.size, problems: read.problems, replyStart: read.answers.length ? null : reply.text.slice(0, 400) });
-      if (answers.size === questions.length || !session || last) break;
-      this.step('problem', `${answers.size} of ${questions.length} answers were usable; asking once more`);
-      next = correctionText(read.problems);
+      onSession(session);
+      const problems = take(reply.text, questions);
+      log.info('investigate.answers', 'The agent answered', { path: this.group.path, asked: questions.length, usable: answers.size, problems, replyStart: answers.size ? null : reply.text.slice(0, 400) });
+      const found = [...answers.values()].filter((a) => a.items.length);
+      this.step('answer', `Answered ${answers.size} of ${batch.length}: ${found.filter((a) => a.confidence !== 'low').length} with an item, ${found.filter((a) => a.confidence === 'low').length} unsure, ${answers.size - found.length} not known`, reply.text);
+      if (answers.size === batch.length || !session || last) break;
+      this.step('problem', `${batch.length - answers.size} not answered in a usable way; asking once more`, problems.join('\n'));
+      next = correctionText(problems);
     }
-    if (!answers.size) throw new AppError('E-AGT-004', `none of ${questions.length} changes was answered`);
-    return answers;
+    if (!answers.size) throw new AppError('E-AGT-004', `none of ${batch.length} changes was answered`);
+    for (const { change } of batch) if (!answers.has(change.change.seq)) this.decide(change, undefined, nameOf);
+    return session;
   }
 
   private named(ref: ItemRef, nameOf: (ref: ItemRef) => string): NamedItem {
