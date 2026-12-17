@@ -46,6 +46,7 @@ Components: `app`, `core`, `ipc`, `jobs`, `discover`, `sync`, `documents`, `trac
 | A compare failed | `comp:documents,docx lvl:warn since:1d` | engine, fallback, `E-DOC-*` |
 | An export lacks or mislabels changes | `comp:export,docx since:1h order:asc` | each file's items, untied and other-work counts; commits that could not be compared on their own |
 | A link is not found in activity | `comp:links since:1h order:asc` | links read, where each led, the code host's answer |
+| Reset fails or leaves files | `comp:core,store,ipc since:1h order:asc` | `data.reset` counts, `clear.file_left` with the file and system code, the database message |
 | Word problems | `event:compare* comp:docx since:1d` | Word's own message in the fields |
 | The window misbehaves | `comp:ui since:1h` | window errors with stack |
 | A spreadsheet does not import | `comp:review,xlsx since:1h order:asc` | the header found, items, rows not read, `E-IMP-*` |

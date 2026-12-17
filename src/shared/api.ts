@@ -13,7 +13,7 @@
  */
 
 import { z } from 'zod';
-import type { ConnectionReport, SettingsView } from '../core/application/coreService.ts';
+import type { ConnectionReport, ResetResult, SettingsView } from '../core/application/coreService.ts';
 import type { CandidateResult, NamedResult } from '../core/application/commitLinks.ts';
 import type { ExportList, ExportResult } from '../core/application/exportActivity.ts';
 import type { ReviewImportSummary, SkippedHit, StoreCounts } from '../core/application/findingStore.ts';
@@ -140,7 +140,7 @@ export interface Answers {
   linkCommit: null;
   unlinkCommit: null;
   storeCounts: StoreCounts;
-  reset: StoreCounts;
+  reset: ResetResult;
   exportList: ExportList;
   startExport: JobView | null;
   exportResult: ExportResult | null;

@@ -6,11 +6,13 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../../errors.ts';
+import { getLogger } from '../../observability/log.ts';
 import type { ArtifactRef, ArtifactStore } from '../../application/ports.ts';
 
+const log = getLogger('store');
 const SAFE_SUFFIX = /^\.[a-z0-9]{1,8}$/i;
 
 export class FileArtifactStore implements ArtifactStore {
@@ -68,12 +70,31 @@ export class FileArtifactStore implements ArtifactStore {
     return target;
   }
 
-  async clear(): Promise<void> {
-    try {
-      for (const folder of ['artifacts', 'scratch']) await rm(path.join(this.root, folder), { recursive: true, force: true });
-    } catch (error) {
-      throw new AppError('E-STO-001', `cannot delete the stored documents: ${(error as Error).message}`, {}, { cause: error });
-    }
+  async clear(): Promise<number> {
+    let left = 0;
+    const empty = async (folder: string): Promise<void> => {
+      const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') log.warn('clear.unreadable', 'A folder could not be read', { folder, error: error.message });
+        return [];
+      });
+      for (const entry of entries) {
+        const target = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+          await empty(target);
+          continue;
+        }
+        try {
+          await rm(target, { force: true });
+        } catch (error) {
+          // Windows refuses to delete a file another program has open (Word: EBUSY, EPERM).
+          left++;
+          log.warn('clear.file_left', 'A stored document could not be deleted', { file: target, code: (error as NodeJS.ErrnoException).code, error: (error as Error).message });
+        }
+      }
+      await rmdir(folder).catch(() => undefined); // still holds a file that was left, or never existed
+    };
+    for (const folder of ['artifacts', 'scratch']) await empty(path.join(this.root, folder));
+    return left;
   }
 
   /** Copies an artifact out to a path the user chose (Save as...). */

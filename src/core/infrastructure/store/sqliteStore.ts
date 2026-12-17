@@ -30,7 +30,10 @@ import type {
 import type { CandidateReason } from '../../domain/commitCandidates.ts';
 import { documentKeyOf, type ReviewPart } from '../../domain/reviewItems.ts';
 import type { DocumentChangeView, DocumentState, FindingDetail, FindingList, FindingListQuery, FindingRow } from '../../application/views.ts';
+import { getLogger } from '../../observability/log.ts';
 import { MIGRATIONS } from './migrations.ts';
+
+const log = getLogger('store');
 
 type Row = Record<string, SQLInputValue>;
 
@@ -123,7 +126,12 @@ export class SqliteFindingStore implements FindingStore {
       // Children first: the foreign keys hold while the tables empty.
       for (const table of WORK_TABLES) this.db.exec(`DELETE FROM ${table}`);
     });
-    this.read(() => this.db.exec('VACUUM')); // gives the space back; not allowed inside a transaction
+    try {
+      this.db.exec('VACUUM'); // gives the space back; not allowed inside a transaction
+    } catch (error) {
+      // The rows are gone already; a file that stays large is no failure of the reset.
+      log.warn('clear.vacuum_failed', 'The database file could not be made smaller', { error: (error as Error).message });
+    }
   }
 
   // ---------------------------------------------------------------- writes

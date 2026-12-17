@@ -87,6 +87,10 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
   const store = new SqliteFindingStore(path.join(options.dataDir, 'data.sqlite'), () => documentFilter);
   const artifacts = new FileArtifactStore(options.dataDir);
 
+  // Documents a reset could not delete because Word had them open go now: with no finding stored,
+  // no stored document belongs to anything.
+  if (store.counts().findings === 0) void artifacts.clear();
+
   const transportFor = (current: Settings): HttpTransport => {
     if (current.network.transport === 'system' && options.systemTransport && !current.network.caFile && current.network.verifyTls) return options.systemTransport;
     return new NodeTransport({ caFile: current.network.caFile, verifyTls: current.network.verifyTls });

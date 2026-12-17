@@ -99,6 +99,12 @@ interface StagedFile {
   readonly at: number;
 }
 
+export interface ResetResult {
+  readonly deleted: StoreCounts;
+  /** Stored documents another program has open; nothing shows them any more. */
+  readonly filesLeft: number;
+}
+
 const STAGED_FILE_MS = 30 * 60_000;
 
 export class CoreService {
@@ -295,18 +301,19 @@ export class CoreService {
   }
 
   /** Deletes every finding, review item, imported spreadsheet and stored document version.
-   * Settings, credentials and logs stay. Refused while a job runs. */
-  async reset(): Promise<StoreCounts> {
+   * Settings, credentials and logs stay. Refused while a job runs. A document open in Word cannot be
+   * deleted on Windows: it is counted, and goes at the next start (composition.ts). */
+  async reset(): Promise<ResetResult> {
     return trace('data.reset', {}, async () => {
       const running = this.jobs.current();
       if (running) throw new AppError('E-APP-409', `${running.label} is running`, { job: running.id });
       const deleted = this.deps.store.counts();
       this.deps.store.clearAll();
-      await this.deps.artifacts.clear();
+      const filesLeft = await this.deps.artifacts.clear();
       this.staged.clear();
       this.exports.clear();
-      log.warn('data.reset', 'All findings, review items and documents deleted by the user', { ...deleted });
-      return deleted;
+      log.warn('data.reset', 'All findings, review items and documents deleted by the user', { ...deleted, filesLeft });
+      return { deleted, filesLeft };
     });
   }
 

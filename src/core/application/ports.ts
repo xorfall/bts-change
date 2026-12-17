@@ -118,8 +118,8 @@ export interface ArtifactStore {
   release(scratchPath: string): Promise<void>;
   /** Writes one file into a scratch folder; returns its absolute path. */
   writeScratch(scratchPath: string, name: string, data: Uint8Array): Promise<string>;
-  /** Deletes every stored file. */
-  clear(): Promise<void>;
+  /** Deletes every stored file; returns how many could not be (open in another program). */
+  clear(): Promise<number>;
   /** Absolute path of a file (not yet written) inside a scratch folder. */
   scratchPath(scratchPath: string, name: string): string;
 }

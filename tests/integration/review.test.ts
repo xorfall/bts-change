@@ -262,7 +262,7 @@ describe('filters and reset', () => {
     // Act
     const deleted = await core.reset();
     // Assert
-    expect(deleted).toEqual(before);
+    expect(deleted).toEqual({ deleted: before, filesLeft: 0 });
     expect(before.findings).toBeGreaterThan(0);
     expect(core.storeCounts()).toEqual({ findings: 0, reviewImports: 0, reviewItems: 0, linkedByHand: 0, documentChanges: 0 });
     expect(core.aiList()).toMatchObject({ rows: [], imports: [] });
