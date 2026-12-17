@@ -191,6 +191,10 @@ export interface Segment {
   readonly text: string;
 }
 
+/** What `ChangeItem.note` says when a paragraph gained or lost a drawing, picture or object. */
+export const OBJECT_INSERTED = 'Object inserted';
+export const OBJECT_DELETED = 'Object deleted';
+
 /**
  * One changed paragraph (or table-cell paragraph, header, footnote...).
  * `location` is the heading path above it ("3 Scope > 3.1 Rules"); `cell` is "T2 R3 C1" for
@@ -213,6 +217,9 @@ export interface ChangeItem {
   /** The unchanged paragraph just before / after the change in the same section (context). */
   readonly contextBefore?: string | null;
   readonly contextAfter?: string | null;
+  /** For text in a text box of a drawing: `seq` of the change of the paragraph that holds the
+   * drawing. Absent when that paragraph itself did not change. */
+  readonly holder?: number;
 }
 
 export interface ChangeStats {

@@ -26,11 +26,12 @@ const settings: Settings = { ...defaultSettings(), titlePattern: { ...defaultSet
 const ctx = { step: () => undefined, advance: () => undefined, fail: () => undefined };
 
 /** Versions: id -> [parent, scope, inputs, outputs]. */
-const VERSIONS: Record<string, [string | null, string, string, string]> = {
+const VERSIONS: Record<string, [string | null, string, string, string, string[]?]> = {
   c0: [null, 'The scope is narrow.', 'Inputs are listed.', 'Outputs are stored.'],
   c1: ['c0', 'The scope is narrow.', 'Inputs are listed by number.', 'Outputs are stored.'],
   c2: ['c1', 'The scope is wide.', 'Inputs are listed by number.', 'Outputs are stored.'],
   c3: ['c2', 'The scope is wide.', 'Inputs are listed by number and date.', 'Outputs are stored for ten years.'],
+  d4: ['c3', 'The scope is wide.', 'Inputs are listed by number and date.', 'Outputs are stored for ten years.', ['Source Code', 'Cases']],
   b1: ['c0', 'The scope is narrow.', 'Inputs are listed.', 'Outputs are archived elsewhere.'],
 };
 const ancestors = (id: string | null): string[] => (id ? [id, ...ancestors(VERSIONS[id]![0])] : []);
@@ -39,10 +40,18 @@ const commit = (id: string): Commit => ({
   files: [{ path: PATH, changeType: 'MODIFY', srcPath: null }], filesComplete: true, parents: VERSIONS[id]![0] ? [VERSIONS[id]![0] as string] : [], merge: false, url: '',
 });
 
+/** Paragraphs as raw XML, then a drawing with a text box per text. */
+const withDrawing = (paragraphs: readonly { readonly text: string; readonly heading?: boolean }[], boxes: readonly string[]): string =>
+  paragraphs.map((p) => `<w:p>${p.heading ? '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>' : ''}<w:r><w:t>${p.text}</w:t></w:r></w:p>`).join('') +
+  `<w:p><w:r><w:drawing>${boxes.map((b) => `<w:txbxContent><w:p><w:r><w:t>${b}</w:t></w:r></w:p></w:txbxContent>`).join('')}</w:drawing></w:r></w:p><w:p><w:r><w:t>End.</w:t></w:r></w:p>`;
+
 const codeHost = {
   commit: async (_r: RepoRef, id: string) => commit(id),
   fileAt: async (_r: RepoRef, _p: string, id: string) => {
-    const [, scope, inputs, outputs] = VERSIONS[id]!;
+    const [, scope, inputs, outputs, boxes] = VERSIONS[id]!;
+    if (boxes) {
+      return buildDocx({ rawBody: withDrawing([{ text: 'Scope', heading: true }, { text: scope }, { text: 'Inputs', heading: true }, { text: inputs }, { text: 'Outputs', heading: true }, { text: outputs }], boxes) });
+    }
     return buildDocx({ body: [{ heading: 1, text: 'Scope' }, scope, { heading: 1, text: 'Inputs' }, inputs, { heading: 1, text: 'Outputs' }, outputs] });
   },
   commitsTouching: async (_r: RepoRef, _p: string, since: string | null, until: string) => ancestors(until).filter((id) => !ancestors(since).includes(id)),
@@ -102,6 +111,20 @@ describe('exportActivity', () => {
     // Assert
     expect(result.files.map((f) => [f.file, f.items])).toEqual([['ABC - change activity.docx', [12, 20]], ['ABC - change activity - DEMO-3.docx', [31]]]);
     expect(await authorsByText('ABC - change activity - DEMO-3.docx')).toEqual({ 'Outputs are archived elsewhere.': 'AI-31' });
+  });
+
+  it('should name the item of a new drawing when several findings changed the document', async () => {
+    // Arrange
+    await finding('DEMO-1', [12], ['c1']);
+    await finding('DEMO-4', [32], ['d4']);
+    const ids = exportList(store).documents.map((d) => d.id);
+    // Act
+    const result = await exportActivity(deps, settings, ids, dir, ctx);
+    // Assert
+    expect(result.files).toHaveLength(1);
+    expect(result.files[0]).toMatchObject({ items: [12, 32], untied: 0, error: null });
+    const items = await readTrackedChanges(new Uint8Array(readFileSync(path.join(dir, 'ABC - change activity.docx'))));
+    expect(items.filter((i) => i.note === 'Object inserted').map((i) => i.authors)).toEqual([['AI-32']]);
   });
 
   it('should say which findings wait and which were linked after their compare', async () => {

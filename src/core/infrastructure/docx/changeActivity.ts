@@ -20,20 +20,21 @@
  *   nearest label in their row or table, else they are accepted.
  * - Word allows comments only in the document's body: a change in a header, footer or note is
  *   labelled through its marks' author alone; one in a text box is commented at the paragraph
- *   that holds the box.
+ *   that holds the box, whose comment then names every label of the drawing once.
+ * - A drawing keeps a copy for old programs (`mc:Fallback`): its marks get the drawing's label.
  * - When some changes are accepted, moves (`w:moveFrom`/`w:moveTo`) are first turned into
  *   deletions and insertions, because half a move is not valid.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
 import type { Element, Node } from '@xmldom/xmldom';
-import type { ChangeActivityResult, ChangeActivityWriter } from '../../application/ports.ts';
+import { LABEL_SEPARATOR, type ChangeActivityResult, type ChangeActivityWriter } from '../../application/ports.ts';
 import { AppError } from '../../errors.ts';
 import { getLogger } from '../../observability/log.ts';
 import { NOTE_KINDS, notesById } from './importer.ts';
 import {
   ancestor, bodyOf, childElements, createW, descendants, docOf, firstChild, insertAfter, isElement, isW, loadDocx, parseXml, relativeTarget,
-  removeNode, setWAttr, wAttr, wNamespaceOf, type DocxPackage,
+  removeNode, setWAttr, wAttr, wNamespaceOf, NS, type DocxPackage,
 } from './ooxml.ts';
 import { acceptAllRevisions, isPropertyMarker, toDeletedRunContent } from './revisions.ts';
 import { trackedParagraphsOf } from './trackedChanges.ts';
@@ -94,6 +95,17 @@ const movesToPlainChanges = (root: Element): void => {
   }
   for (const el of descendants(root, 'moveTo')) renamed(el, 'ins');
   for (const marker of RANGE_MARKERS) for (const el of descendants(root, marker)) removeNode(el);
+};
+
+/** True when `el` is in the fallback copy of a drawing that `p` itself holds. */
+const inFallbackOf = (el: Element, p: Element): boolean => {
+  let inside = false;
+  for (let up: Node | null = el.parentNode; up && up !== p; up = up.parentNode) {
+    if (!isElement(up)) return false;
+    if (up.namespaceURI === NS.mc && up.localName === 'Fallback') inside = true;
+    else if (inside && isW(up, 'p')) return false;
+  }
+  return inside;
 };
 
 /** The paragraph a comment for `p` can be anchored on: itself, or the one holding its text box. */
@@ -224,7 +236,7 @@ export const writeChangeActivity = async (bytes: Uint8Array, labels: ReadonlyMap
   // 2. Changed paragraphs: sign the labelled ones, accept the others.
   const inParagraph = (el: Element): Element | null => ancestor(el, 'p');
   for (const [p, label] of labelOf) {
-    if (label !== null) for (const el of authored(p)) if (inParagraph(el) === p) sign(el, label);
+    if (label !== null) for (const el of authored(p)) if (inParagraph(el) === p || inFallbackOf(el, p)) sign(el, label);
   }
   for (const [p, label] of labelOf) {
     if (label !== null || !roots.some((root) => attached(p, root))) continue;
@@ -232,7 +244,7 @@ export const writeChangeActivity = async (bytes: Uint8Array, labels: ReadonlyMap
     const nested = descendants(p, 'p').map((q) => labelOf.get(q)).find((l): l is string => typeof l === 'string');
     if (nested) {
       labelOf.set(p, nested);
-      for (const el of authored(p)) if (inParagraph(el) === p) sign(el, nested);
+      for (const el of authored(p)) if (inParagraph(el) === p || inFallbackOf(el, p)) sign(el, nested);
     } else acceptAllRevisions(p);
   }
 
@@ -254,18 +266,18 @@ export const writeChangeActivity = async (bytes: Uint8Array, labels: ReadonlyMap
 
   // 4. Comments, in document order.
   const body = bodyOf(pkg);
-  const anchors = new Map<Element, string>();
+  const anchors = new Map<Element, readonly string[]>();
   for (const [p, label] of labelOf) {
     if (label === null || !attached(p, body)) continue;
     const anchor = anchorOf(p);
-    if (!anchors.has(anchor)) anchors.set(anchor, label);
+    anchors.set(anchor, [...new Set([...(anchors.get(anchor) ?? []), ...label.split(LABEL_SEPARATOR)])]);
   }
   const comments = new Comments(pkg);
   const groups: { readonly label: string; readonly first: Element; last: Element }[] = [];
   let neighbour = false;
   for (const p of descendants(body, 'p')) {
     if (ancestor(p, 'txbxContent')) continue;
-    const label = anchors.get(p);
+    const label = anchors.get(p)?.join(LABEL_SEPARATOR);
     const open = groups.at(-1);
     if (label && neighbour && open?.label === label) open.last = p;
     else if (label) groups.push({ label, first: p, last: p });

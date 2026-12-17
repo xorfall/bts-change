@@ -100,6 +100,8 @@ and no date is written.
 - A change that could not be tied keeps its mark with `AI-?`.
 - Work on a branch that is in no common version gets a file of its own.
 - Existing files are never overwritten: the new one is named "… (2)".
+- A drawing belongs to the work that wrote the texts in its boxes; a picture without text, to the
+  work that added (removed) one in the same section. A drawing has one comment, naming every item in it.
 - Word allows no comment in headers, footers and notes: there only the mark's author names the item.
 
 ## Reset

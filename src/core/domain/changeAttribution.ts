@@ -12,13 +12,19 @@
  *   content   when neither finds a step: a step in the same section whose inserted (deleted)
  *             words are in the change's inserted (deleted) words
  *
+ * A change without any text (a drawing, a picture, an empty paragraph) has nothing to follow:
+ *
+ *   drawing   belongs to the commits that made the texts in its text boxes; a text in a box that
+ *             nothing else ties belongs to its drawing's commits
+ *   like      else to the commits that inserted (deleted) the same sort of thing in its section
+ *
  * Equal texts in several places ("N/A" in a table) are told apart by section and table cell; a
  * short text with no step in the same section is not tied to any.
  */
 
 import { fold } from './reviewItems.ts';
 import { headingSegments } from './aiMatch.ts';
-import type { ChangeItem } from './models.ts';
+import { OBJECT_DELETED, OBJECT_INSERTED, type ChangeItem } from './models.ts';
 
 /** The changes one commit made by itself. */
 export interface ChangeStep {
@@ -56,6 +62,14 @@ const sectionOf = (item: ChangeItem): string => {
 
 const wordsOf = (item: ChangeItem, op: 'insert' | 'delete'): string => squash(item.segments.filter((s) => s.op === op).map((s) => s.text).join(' '));
 
+const isTextless = (item: ChangeItem): boolean => !squash(item.before) && !squash(item.after);
+
+/** What a change without text did: which objects came or went, else the kind of change. */
+const deedsOf = (item: ChangeItem): string[] => {
+  const objects = [OBJECT_INSERTED, OBJECT_DELETED].filter((deed) => item.note?.includes(deed));
+  return objects.length ? objects : [item.kind];
+};
+
 const add = (map: Map<string, StepItem[]>, key: string, value: StepItem): void => {
   if (!key) return;
   const list = map.get(key);
@@ -63,7 +77,8 @@ const add = (map: Map<string, StepItem[]>, key: string, value: StepItem): void =
   else map.set(key, [value]);
 };
 
-export const attributeChanges = (changes: readonly ChangeItem[], steps: readonly ChangeStep[]): Attribution[] => {
+/** Ties every change by itself, without looking at the drawing it is in. */
+export const attributeEach = (changes: readonly ChangeItem[], steps: readonly ChangeStep[]): Attribution[] => {
   const byBefore = new Map<string, StepItem[]>();
   const byAfter = new Map<string, StepItem[]>();
   const bySection = new Map<string, StepItem[]>();
@@ -104,7 +119,12 @@ export const attributeChanges = (changes: readonly ChangeItem[], steps: readonly
     };
     follow(change.before, byBefore, (i) => i.after);
     follow(change.after, byAfter, (i) => i.before);
-    if (!hits.size) {
+    if (isTextless(change)) {
+      const deeds = deedsOf(change);
+      const alike = (bySection.get(section || '\u0000') ?? []).filter((s) =>
+        isTextless(s.item) && s.item.container === change.container && s.item.cell === change.cell && deedsOf(s.item).some((d) => deeds.includes(d)));
+      for (const step of alike) hits.add(step);
+    } else if (!hits.size) {
       const inserted = wordsOf(change, 'insert');
       const deleted = wordsOf(change, 'delete');
       for (const step of bySection.get(section || '\u0000') ?? []) {
@@ -116,5 +136,31 @@ export const attributeChanges = (changes: readonly ChangeItem[], steps: readonly
     const findings = unique([...hits].flatMap((h) => h.findings)).sort();
     if (findings.length) return { by: 'findings', findings, commits: unique([...hits].filter((h) => h.findings.length).map((h) => h.commit)) };
     return hits.size ? { by: 'other' } : { by: 'unknown' };
+  });
+};
+
+/** What a drawing's texts say about it: the findings' commits that made them, else other work
+ * when all of them are; null when they say nothing. */
+const ofTexts = (texts: readonly Attribution[]): Attribution | null => {
+  const ours = texts.filter((t) => t.by === 'findings');
+  if (ours.length) return { by: 'findings', findings: unique(ours.flatMap((t) => t.findings)).sort(), commits: unique(ours.flatMap((t) => t.commits)) };
+  return texts.length && texts.every((t) => t.by === 'other') ? { by: 'other' } : null;
+};
+
+/** Ties every change to the commits that made it; a drawing and its texts help each other. */
+export const attributeChanges = (changes: readonly ChangeItem[], steps: readonly ChangeStep[]): Attribution[] => {
+  const each = attributeEach(changes, steps);
+  const texts = new Map<number, Attribution[]>();
+  changes.forEach((change, i) => {
+    if (change.holder !== undefined) texts.set(change.holder, [...(texts.get(change.holder) ?? []), each[i] as Attribution]);
+  });
+  const drawings = changes.map((change, i): Attribution => {
+    const own = each[i] as Attribution;
+    return isTextless(change) || own.by === 'unknown' ? (ofTexts(texts.get(change.seq) ?? []) ?? own) : own;
+  });
+  const bySeq = new Map(changes.map((change, i) => [change.seq, drawings[i] as Attribution]));
+  return changes.map((change, i): Attribution => {
+    const own = drawings[i] as Attribution;
+    return own.by === 'unknown' && change.holder !== undefined ? (bySeq.get(change.holder) ?? own) : own;
   });
 };

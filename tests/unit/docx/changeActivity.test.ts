@@ -98,6 +98,21 @@ describe('writeChangeActivity', () => {
     expect(await viewTexts(result.bytes, 'accept')).toEqual(['Rest.', 'Moved.Other.']);
   });
 
+  it('should name every label of a drawing once in its comment and sign its fallback copy', async () => {
+    // Arrange
+    const rev = (id: number): string => `w:id="${id}" w:author="${TOOL}" w:date="2026-12-01T09:00:00Z"`;
+    const box = (id: number, text: string): string => `<w:txbxContent><w:p><w:ins ${rev(id)}><w:r><w:t>${text}</w:t></w:r></w:ins></w:p></w:txbxContent>`;
+    const bytes = await buildDocx({ rawBody: `<w:p><w:r><w:t>Figure:</w:t></w:r></w:p><w:p><w:ins ${rev(1)}><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${box(2, 'One')}${box(3, 'Two')}</w:drawing></mc:Choice>` +
+      `<mc:Fallback><w:pict>${box(4, 'One')}${box(5, 'Two')}</w:pict></mc:Fallback></mc:AlternateContent></w:r></w:ins></w:p><w:p/>` });
+    const items = await readTrackedChanges(bytes);
+    // Act
+    const result = await writeChangeActivity(bytes, new Map([[1, 'AI-1'], [2, 'AI-1, AI-2'], [3, 'AI-2']]));
+    // Assert
+    expect(items.map((i) => [i.seq, i.after, i.holder])).toEqual([[1, '', undefined], [2, 'One', 1], [3, 'Two', 1]]);
+    expect(await commentsOf(result.bytes)).toEqual([['AI-1, AI-2', 'AI-1, AI-2']]);
+    expect(await partText(result.bytes, 'word/document.xml')).not.toContain(TOOL);
+  });
+
   it('should refuse a change without a label with E-DOC-006', async () => {
     // Arrange
     const bytes = await redlined({ body: ['a'] }, { body: ['b'] });

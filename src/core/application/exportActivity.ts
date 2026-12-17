@@ -23,7 +23,7 @@
  * document is written with its type ("ABC AI-63").
  */
 
-import { attributeChanges, type Attribution, type ChangeStep } from '../domain/changeAttribution.ts';
+import { attributeChanges, attributeEach, type Attribution, type ChangeStep } from '../domain/changeAttribution.ts';
 import { assignItems, changeKey, itemId, uniqueItems, type ItemRef } from '../domain/itemAssignment.ts';
 import { itemsIn } from '../domain/messageLinks.ts';
 import { repoKey, type ChangeItem, type Commit, type RepoRef } from '../domain/models.ts';
@@ -33,7 +33,7 @@ import { writeRedline, type DocumentDeps } from './buildDocumentChanges.ts';
 import type { FindingFacts, FindingStore } from './findingStore.ts';
 import { fileNameOf, ItemIndex } from './itemIndex.ts';
 import type { JobContext } from './jobs.ts';
-import type { ChangeActivityWriter, ExportFolder, RedlineEngine } from './ports.ts';
+import { LABEL_SEPARATOR, type ChangeActivityWriter, type ExportFolder, type RedlineEngine } from './ports.ts';
 import type { Settings } from './settings.ts';
 import type { DocumentChangeView } from './views.ts';
 
@@ -344,7 +344,8 @@ class DocumentExport {
     const decided = record.items.filter((item) => choices.has(changeKey(item)));
     if (!decided.length) return changes.map(() => undefined);
     const items = this.index.itemsOf(finding);
-    const found = attributeChanges(changes, decided.map((item, n) => ({ commit: String(n), findings: [finding.key], items: [item] })));
+    // Each by itself: a choice for one text of a drawing is not one for the others.
+    const found = attributeEach(changes, decided.map((item, n) => ({ commit: String(n), findings: [finding.key], items: [item] })));
     return found.map((a) => (a.by === 'findings'
       ? items.filter((ref) => a.commits.some((n) => choices.get(changeKey(decided[Number(n)] as ChangeItem))?.includes(ref.itemNo)))
       : undefined));
@@ -422,7 +423,7 @@ class DocumentExport {
         const items = given[i] ?? null;
         for (const ref of items ?? []) named.add(ref.itemNo);
         if (items === null) labels.set(change.seq, null);
-        else if (items.length) labels.set(change.seq, items.map((ref) => this.nameOf(ref, items)).join(', '));
+        else if (items.length) labels.set(change.seq, items.map((ref) => this.nameOf(ref, items)).join(LABEL_SEPARATOR));
         else {
           untied++;
           labels.set(change.seq, `${itemPrefix}?`);

@@ -30,7 +30,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Element, Node } from '@xmldom/xmldom';
 import type { TrackedChangeReader } from '../../application/ports.ts';
-import type { ChangeContainer, ChangeItem, ChangeKind, ChangeStats, Segment, SegmentOp } from '../../domain/models.ts';
+import { OBJECT_DELETED, OBJECT_INSERTED, type ChangeContainer, type ChangeItem, type ChangeKind, type ChangeStats, type Segment, type SegmentOp } from '../../domain/models.ts';
 import { AppError } from '../../errors.ts';
 import { getLogger } from '../../observability/log.ts';
 import {
@@ -73,6 +73,8 @@ interface WalkState {
   readonly row: { readonly mark: 'ins' | 'del' | null; readonly author: string | null } | null;
   /** Table counter of the part being walked. */
   readonly tables: { count: number };
+  /** Inside a text box: the `seq` of the change of the paragraph holding it, if it changed. */
+  readonly holder?: number | undefined;
 }
 
 type Draft = Omit<ChangeItem, 'seq'>;
@@ -193,7 +195,9 @@ class Walker {
     const location = state.body ? this.path.current : state.location;
     const level = state.body && state.cell === null ? this.headings.levelOf(p) : null;
     let draft = analyzeParagraph(p, state, location);
+    let seq: number | undefined;
     if (draft) {
+      if (state.holder !== undefined) draft = { ...draft, holder: state.holder };
       const ownCaption = this.isCaption(p);
       const caption = state.cell !== null ? this.tableCaption : ownCaption;
       draft = caption ? { ...draft, caption } : draft;
@@ -203,6 +207,7 @@ class Walker {
       }
       this.items.push(draft);
       this.paragraphs.push(p);
+      seq = this.items.length;
     } else if (state.body && state.cell === null && level === null) {
       const text = clip(afterTextOf(p));
       if (text) {
@@ -227,7 +232,7 @@ class Walker {
       }
     }
     // Paragraphs in text boxes are paragraphs of their own.
-    for (const box of textBoxesOf(p)) this.blocks(box, state);
+    for (const box of textBoxesOf(p)) this.blocks(box, { ...state, holder: seq ?? state.holder });
   }
 }
 
@@ -379,8 +384,8 @@ const analyzeParagraph = (p: Element, state: WalkState, location: string): Draft
   const notes: string[] = [];
   if (kind === 'modified' && markIns) notes.push('Paragraph mark inserted');
   if (kind === 'modified' && markDel) notes.push('Paragraph mark deleted');
-  if (objectInserted) notes.push('Object inserted');
-  if (objectDeleted) notes.push('Object deleted');
+  if (objectInserted) notes.push(OBJECT_INSERTED);
+  if (objectDeleted) notes.push(OBJECT_DELETED);
   if (kind === 'format' && pPrChange) notes.push('Paragraph formatting changed');
   if (hasTransient) notes.push('Text inserted and deleted again');
 

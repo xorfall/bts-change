@@ -85,6 +85,9 @@ export interface ChangeActivityResult {
   readonly accepted: number;
 }
 
+/** Between the items of one label: "AI-63, AI-68". */
+export const LABEL_SEPARATOR = ', ';
+
 /** Turns a tracked-changes .docx into a labelled one. */
 export interface ChangeActivityWriter {
   /** `labels`: for each change item's `seq` (as `TrackedChangeReader` numbers them) the words of
