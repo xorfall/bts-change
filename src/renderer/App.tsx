@@ -90,7 +90,7 @@ export const App = () => {
         <FindingsScreen nav={nav} jobs={jobs} revision={revision} onChanged={changed} missingSettings={settings.data?.missing ?? []} onOpenSettings={() => nav.push({ place: 'settings' })} onShowRef={showRef} />
       </div>
       <div className="main" hidden={location.place !== 'review'}>
-        <ReviewScreen nav={nav} revision={revision} onChanged={changed} onOpenFinding={openFinding} onShowRef={showRef} />
+        <ReviewScreen nav={nav} jobs={jobs} revision={revision} onChanged={changed} onOpenFinding={openFinding} onShowRef={showRef} />
       </div>
       <div className="main" hidden={location.place !== 'diagnostics'}>
         <DiagnosticsScreen initialQuery={location.diagnosticsQuery} visible={location.place === 'diagnostics'} jobs={jobs} />

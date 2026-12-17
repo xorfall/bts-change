@@ -37,6 +37,14 @@ export const AI_STATE_WORDS: Record<'here' | 'elsewhere' | 'nocommit' | 'notcomp
   notype: { mark: 'unknown', label: 'Document type not read', short: 'Type not read' },
 };
 
+/** Why a finding's items have no document to export. */
+export const EXPORT_WAITING_WORDS: Record<'notsynced' | 'nocommit' | 'notcompared' | 'failed', { mark: MarkKind; label: string }> = {
+  notsynced: { mark: 'unknown', label: 'Not synced' },
+  nocommit: { mark: 'none', label: 'No commits' },
+  notcompared: { mark: 'none', label: 'No compared document' },
+  failed: { mark: 'failed', label: 'Compare failed' },
+};
+
 /** How the change of a review item was found. */
 export const BASIS_WORDS: Record<'caption' | 'section' | 'title' | 'none', string> = {
   caption: 'matched by table or figure caption',

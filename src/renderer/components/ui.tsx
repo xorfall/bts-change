@@ -9,12 +9,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 export const Button = ({ children, onClick, kind = 'default', disabled, title, type = 'button' }: {
   children: ReactNode;
   onClick?: () => void;
-  kind?: 'default' | 'primary' | 'risk' | 'ghost';
+  kind?: 'default' | 'primary' | 'risk' | 'danger' | 'ghost';
   disabled?: boolean;
   title?: string;
   type?: 'button' | 'submit';
 }) => (
-  <button type={type} className={`ui-btn${kind === 'primary' ? ' ui-btn-primary' : kind === 'risk' ? ' ui-btn-risk' : kind === 'ghost' ? ' btn-ghost' : ''}`} onClick={onClick} disabled={disabled} title={title}>
+  <button type={type} className={`ui-btn${kind === 'primary' ? ' ui-btn-primary' : kind === 'risk' ? ' ui-btn-risk' : kind === 'danger' ? ' ui-btn-danger' : kind === 'ghost' ? ' btn-ghost' : ''}`} onClick={onClick} disabled={disabled} title={title}>
     {children}
   </button>
 );

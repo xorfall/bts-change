@@ -20,12 +20,14 @@ import type { Navigator } from '../lib/navigation.ts';
 import { Modal } from '../components/Modal.tsx';
 import { ago, dateTime, itemsText, plural } from '../lib/format.ts';
 import { documentCell } from '../lib/states.ts';
+import { ResetDialog } from './ResetDialog.tsx';
 import { FindingDetailPane } from './FindingDetail.tsx';
 
 const ROW_HEIGHT = 34;
 const STRIP_ROW_HEIGHT = 52;
 type DocFilter = 'all' | 'none' | 'ready' | 'partial' | 'failed';
-type SyncFilter = 'all' | 'synced' | 'unsynced';
+/** One choice: a finding without commits is always a synced one (before a sync it is not known). */
+type SyncFilter = 'all' | 'unsynced' | 'nocommit';
 
 interface Props {
   nav: Navigator;
@@ -45,6 +47,7 @@ export const FindingsScreen = ({ nav, jobs, revision, onChanged, missingSettings
   const [synced, setSynced] = useState<SyncFilter>('all');
   const [statuses, setStatuses] = useState<string[]>([]);
   const [showSkipped, setShowSkipped] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const selected = nav.location.finding;
   // Opening a finding from the full list is a step Back returns from; moving within the strip is not.
   const setSelected = (key: string | null): void => {
@@ -53,7 +56,7 @@ export const FindingsScreen = ({ nav, jobs, revision, onChanged, missingSettings
     else nav.push({ finding: key, findingTab: null });
   };
   const [startError, setStartError] = useState<import('../../shared/api.ts').ErrorView | null>(null);
-  const query = useMemo(() => ({ text, docTypes, statuses, documentState: docState, synced, sort: 'item' as const }), [text, docTypes, statuses, docState, synced]);
+  const query = useMemo(() => ({ text, docTypes, statuses, documentState: docState, ...(synced === 'unsynced' ? { synced: 'unsynced' as const } : synced === 'nocommit' ? { commits: 'without' as const } : {}), sort: 'item' as const }), [text, docTypes, statuses, docState, synced]);
   const list = useCall('listFindings', [query], [query, revision]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rows = list.data?.rows ?? [];
@@ -96,7 +99,7 @@ export const FindingsScreen = ({ nav, jobs, revision, onChanged, missingSettings
         <Segmented label="Document state" value={docState} onChange={setDocState} options={[
           { value: 'all', label: 'All' }, { value: 'none', label: 'Not compared' }, { value: 'ready', label: 'Compared' }, { value: 'failed', label: 'Failed' },
         ]} />
-        <Segmented label="Sync state" value={synced} onChange={setSynced} options={[{ value: 'all', label: 'All' }, { value: 'unsynced', label: 'Not synced' }]} />
+        <Segmented label="Sync state and commits" value={synced} onChange={setSynced} options={[{ value: 'all', label: 'All' }, { value: 'unsynced', label: 'Not synced' }, { value: 'nocommit', label: 'No commits' }]} />
         {list.data?.statuses.length ? <Toggles label="Tracker status" options={list.data.statuses} values={statuses} onChange={setStatuses} /> : null}
         <div className="toolbar-end">
           <Button onClick={() => void start({ kind: 'discover' })} disabled={running} title="Search the issue tracker for findings">List from tracker</Button>
@@ -114,6 +117,7 @@ export const FindingsScreen = ({ nav, jobs, revision, onChanged, missingSettings
           </button>
         ) : null}
         <span>Showing {rows.length} of {list.data?.total ?? 0}</span>
+        <span className="toolbar-end"><Button onClick={() => setResetting(true)} title="Delete all findings, review items and imported spreadsheets">Reset…</Button></span>
       </div>
       {startError ? <div className="toolbar-note"><ErrorNotice error={startError} compact /></div> : null}
       {list.error ? <div className="toolbar-note"><ErrorNotice error={list.error} /></div> : null}
@@ -144,6 +148,13 @@ export const FindingsScreen = ({ nav, jobs, revision, onChanged, missingSettings
         )}
         {selected ? <FindingDetailPane key={selected} findingKey={selected} nav={nav} jobs={jobs} revision={revision} onChanged={onChanged} onBack={() => setSelected(null)} onStart={start} onShowRef={onShowRef} /> : null}
       </div>
+      {resetting ? (
+        <ResetDialog running={running} onClose={() => setResetting(false)} onDone={() => {
+          setResetting(false);
+          nav.forget();
+          onChanged();
+        }} />
+      ) : null}
       {showSkipped ? <SkippedHits onClose={() => setShowSkipped(false)} /> : null}
     </>
   );
@@ -177,6 +188,7 @@ const Strip = ({ rows, selected, onSelect }: { rows: readonly FindingRow[]; sele
   }, [selected, rows]);
   return (
     <div className="strip scroll" ref={ref} aria-label="Findings">
+      {!rows.length ? <Empty title="No finding matches these filters" /> : null}
       {rows.map((row) => {
         const doc = documentCell(row);
         return (

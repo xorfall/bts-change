@@ -1,5 +1,6 @@
 /**
- * Development: what the tracker's development panel links, by repository. Commits list their
+ * Development: what the tracker's development panel links, by repository, and the commits the
+ * user linked in Find commits (marked "You", with Unlink). Commits list their
  * document files; problems the panel reported (a partial answer) are said first.
  */
 
@@ -18,11 +19,10 @@ export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: F
   const open = (url: string): void => { if (url) void call('openExternal', url); };
   const unlink = (repoKey: string, id: string): void => { void call('unlinkCommit', detail.row.key, repoKey, id).then(() => onChanged()); };
   const manual = detail.commits.filter((c) => c.linkedBy === 'manual').length;
-  const fromMessages = detail.commits.filter((c) => c.linkedBy === 'message').length;
   return (
     <>
       <div className="toolbar-group">
-        <span className="ui-muted">{plural(detail.commits.length, 'commit')} linked{fromMessages ? `, ${fromMessages} from links in the messages` : ''}{manual ? `, ${manual} by hand` : ''}</span>
+        <span className="ui-muted">{plural(detail.commits.length, 'commit')} linked{manual ? `, ${manual} by you` : ''}</span>
         <span className="toolbar-end"><Button onClick={onFindCommits}>Find commits…</Button></span>
       </div>
       {detail.developmentProblems.length ? (
@@ -75,8 +75,8 @@ export const DevelopmentTab = ({ detail, onFindCommits, onChanged }: { detail: F
                         <td title={c.linkReasons.map((r) => r.words).join('\n')}>
                           {c.linkedBy === 'tracker' ? 'Tracker' : (
                             <button type="button" className="link-btn" onClick={() => unlink(`${c.repo.projectKey}/${c.repo.slug}`, c.id)}
-                              title={`${c.linkReasons.map((r) => r.words).join('\n')}\n\nUnlink${c.linkedBy === 'message' ? ': the next sync will not bring it back' : ''}`}>
-                              {c.linkedBy === 'message' ? 'Message' : 'You'} · Unlink
+                              title={c.linkReasons.map((r) => r.words).join('\n')}>
+                              You · Unlink
                             </button>
                           )}
                         </td>

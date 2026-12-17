@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import type { AiRow } from '../../shared/api.ts';
+import type { AiRow, JobView } from '../../shared/api.ts';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
 import { Button, Empty, Popover, Segmented } from '../components/ui.tsx';
@@ -18,12 +18,14 @@ import { ago, dateTime, plural } from '../lib/format.ts';
 import type { Navigator } from '../lib/navigation.ts';
 import { AI_STATE_WORDS } from '../lib/states.ts';
 import { AiFocusPane } from './AiFocus.tsx';
+import { ExportDialog } from './ExportDialog.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 
 type StateFilter = 'all' | AiRow['state'] | 'citations';
 
 interface Props {
   nav: Navigator;
+  jobs: { current: JobView | null; history: readonly JobView[] };
   revision: number;
   onChanged: () => void;
   onOpenFinding: (key: string, tab?: 'documents' | 'development') => void;
@@ -32,12 +34,13 @@ interface Props {
 
 const STATE_ORDER: readonly AiRow['state'][] = ['here', 'elsewhere', 'nocommit', 'notcompared', 'failed', 'nofinding', 'notype'];
 
-export const ReviewScreen = ({ nav, revision, onChanged, onOpenFinding, onShowRef }: Props) => {
+export const ReviewScreen = ({ nav, jobs, revision, onChanged, onOpenFinding, onShowRef }: Props) => {
   const list = useCall('aiList', [], [revision]);
   const [text, setText] = useState('');
   const [docType, setDocType] = useState('all');
   const [state, setState] = useState<StateFilter>('all');
   const [importing, setImporting] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const selected = nav.location.reviewItem;
   const select = (id: string): void => (selected ? nav.replace({ reviewItem: id }) : nav.push({ reviewItem: id }));
 
@@ -92,6 +95,7 @@ export const ReviewScreen = ({ nav, revision, onChanged, onOpenFinding, onShowRe
             </Popover>
           ) : null}
           <Button onClick={() => setImporting(true)}>Import spreadsheet…</Button>
+          <Button onClick={() => setExporting(true)} title="Word files with each change's review item as its comment">Export…</Button>
         </span>
       </div>
       {list.error ? <div className="toolbar-note"><ErrorNotice error={list.error} /></div> : null}
@@ -150,6 +154,7 @@ export const ReviewScreen = ({ nav, revision, onChanged, onOpenFinding, onShowRe
         )}
       </div>
       {importDialog}
+      {exporting ? <ExportDialog jobs={jobs} onClose={() => setExporting(false)} onShowRef={(ref) => { setExporting(false); onShowRef(ref); }} /> : null}
     </>
   );
 };

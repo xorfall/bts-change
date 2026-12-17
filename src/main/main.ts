@@ -99,7 +99,7 @@ const start = async (): Promise<void> => {
   // Links open only to the configured servers; refreshed from settings on focus and after jobs.
   let trustedOrigins: string[] = [];
   const pickFile = SCREENS ? process.env.BTS_CHANGE_PICK_FILE : undefined;
-  registerIpc(core, composed.ring, () => trustedOrigins, pickFile ? { pickFileFor: () => pickFile } : {});
+  registerIpc(core, composed.ring, () => trustedOrigins, SCREENS ? { pickFileFor: () => pickFile ?? null, pickFolderFor: () => dataDir } : {});
   const refreshOrigins = (): void => {
     void core.settingsView().then((view) => {
       trustedOrigins = [view.settings.tracker.baseUrl, view.settings.codeHost.baseUrl].filter(Boolean).map((u) => new URL(u).origin);

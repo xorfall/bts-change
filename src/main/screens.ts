@@ -27,6 +27,13 @@ const click = (selector: string, text?: string): string => `(() => {
   el.click();
 })()`;
 
+const type = (selector: string, value: string): string => `(() => {
+  const el = document.querySelector(${JSON.stringify(selector)});
+  if (!el) throw new Error('not found: ${selector}');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+})()`;
+
 const STEPS: readonly Step[] = [
   { name: 'findings', script: click('.rail-item', 'Findings'), waitMs: 600 },
   { name: 'detail-documents', script: click('tr.row', 'DEMO-1'), waitMs: 900 },
@@ -36,12 +43,19 @@ const STEPS: readonly Step[] = [
   { name: 'detail-added-document', script: `${click('.strip-row', 'DEMO-2')}; setTimeout(() => ${click('.tab', 'Documents')}, 500)`, waitMs: 1200 },
   { name: 'findings-skipped', script: `${click('.rail-item', 'Findings')}; setTimeout(() => ${click('.pill-btn')}, 300)`, waitMs: 900 },
   { name: 'find-commits', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => ${click('.strip-row', 'DEMO-1')}, 200); setTimeout(() => ${click('.tab', 'Development')}, 700); setTimeout(() => ${click('.ui-btn', 'Find commits')}, 1100)`, waitMs: 2600 },
-  { name: 'review-import', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => ${click('.rail-item', 'Review items')}, 200); setTimeout(() => ${click('.ui-btn', 'Import spreadsheet')}, 700)`, waitMs: 2000 },
+  { name: 'find-commits-search', script: `${click('.segment', 'Search code host')}; setTimeout(() => ${click('.find-controls .ui-btn', 'Search')}, 200)`, waitMs: 1600 },
+  { name: 'find-commits-paste', script: `${click('.segment', 'Paste a link')}; setTimeout(() => ${type('.paste-form input', 'https://elsewhere.example.org/commits/1')}, 200); setTimeout(() => ${click('.paste-form .ui-btn')}, 500)`, waitMs: 1300 },
+  { name: 'findings-no-commits', script: `${click('.ui-modal-foot .ui-btn', 'Close')}; setTimeout(() => ${click('.segment', 'No commits')}, 200)`, waitMs: 900 },
+  { name: 'findings-reset', script: `document.querySelector('.segmented[aria-label="Sync state and commits"] .segment').click(); setTimeout(() => ${click('.ui-btn', 'Reset')}, 300)`, waitMs: 1000 },
+  { name: 'review-import', script: `${click('.ui-modal-foot .ui-btn', 'Cancel')}; setTimeout(() => ${click('.rail-item', 'Review items')}, 200); setTimeout(() => ${click('.ui-btn', 'Import spreadsheet')}, 700)`, waitMs: 2000 },
   { name: 'review-items', script: click('.ui-modal-foot .ui-btn-primary'), waitMs: 1200 },
   { name: 'review-detail', script: click('.ai-row', '2.1 Inputs'), waitMs: 900 },
   { name: 'review-elsewhere', script: click('.ai-row', '5.6'), waitMs: 900 },
   { name: 'review-to-finding', script: `${click('.ai-row', '2.1 Inputs')}; setTimeout(() => ${click('.ui-btn', 'Open finding')}, 700)`, waitMs: 1600 },
   { name: 'back-to-review', script: click('.back-btn'), waitMs: 900 },
+  { name: 'export-choose', script: click('.ui-btn', 'Export…'), waitMs: 700 },
+  { name: 'export-done', script: click('.ui-modal-foot .ui-btn-primary'), waitMs: 3000 },
+  { name: 'export-closed', script: click('.ui-modal-foot .ui-btn-primary'), waitMs: 400 },
   { name: 'diagnostics', script: click('.rail-item', 'Diagnostics'), waitMs: 900 },
   { name: 'diagnostics-groups', script: `(() => { const i = document.querySelector('.query'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'since:1d group:event'); i.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('form.toolbar').requestSubmit(); })()`, waitMs: 700 },
   { name: 'settings', script: click('.rail-item', 'Settings'), waitMs: 600 },

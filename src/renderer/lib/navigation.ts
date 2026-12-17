@@ -49,6 +49,8 @@ export interface Navigator {
   /** Moves without a history entry. */
   replace(next: Partial<Location>): void;
   back(): void;
+  /** Forgets the history and every selection, staying in the place (the data is gone). */
+  forget(): void;
 }
 
 export const useNavigator = (): Navigator => {
@@ -65,6 +67,7 @@ export const useNavigator = (): Navigator => {
     const previous = s.history[s.history.length - 1];
     return previous ? { location: previous, history: s.history.slice(0, -1) } : s;
   }), []);
+  const forget = useCallback(() => setState((s) => ({ location: { ...START, place: s.location.place }, history: [] })), []);
   const backRef = useRef(back);
   backRef.current = back;
 
@@ -92,5 +95,5 @@ export const useNavigator = (): Navigator => {
     };
   }, []);
 
-  return { location: state.location, previous: state.history[state.history.length - 1] ?? null, push, replace, back };
+  return { location: state.location, previous: state.history[state.history.length - 1] ?? null, push, replace, back, forget };
 };
