@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildDocumentChanges } from '../../src/core/application/buildDocumentChanges.ts';
+import { unlinkCommit } from '../../src/core/application/commitLinks.ts';
 import { exportActivity, exportList, type ExportDeps } from '../../src/core/application/exportActivity.ts';
 import type { CodeHost } from '../../src/core/application/ports.ts';
 import { defaultSettings, type Settings } from '../../src/core/application/settings.ts';
@@ -113,5 +114,44 @@ describe('exportActivity', () => {
     // Assert
     expect(list.documents[0]?.stale).toEqual(['DEMO-1']);
     expect(list.waiting.map((w) => [w.key, w.reason])).toEqual([['DEMO-9', 'notsynced']]);
+  });
+});
+
+describe('unlinkCommit', () => {
+  it('should say a new compare is needed when no compare shows the remaining commits', async () => {
+    // Arrange
+    await finding('DEMO-1', [12], ['c1']);
+    store.linkCommit('DEMO-1', commit('c2'), '2026-12-01T00:00:00.000Z', null, []);
+    await buildDocumentChanges(deps, settings, 'DEMO-1');
+    store.linkCommit('DEMO-1', commit('c3'), '2026-12-01T00:00:00.000Z', null, []);
+    await buildDocumentChanges(deps, settings, 'DEMO-1');
+    // Act
+    const result = await unlinkCommit({ store }, settings, 'DEMO-1', 'DOC/documents', 'c2');
+    // Assert: only the compare of c1 alone is left, and c3 is still linked.
+    expect(result).toEqual({ removedCompares: 2, compareNeeded: true });
+    expect(store.findingDetail('DEMO-1')?.documents[0]?.linkedCommits).toEqual(['c1']);
+  });
+
+  it('should leave no document when the only commit is unlinked', async () => {
+    // Arrange
+    await finding('DEMO-1', [12], []);
+    store.linkCommit('DEMO-1', commit('c1'), '2026-12-01T00:00:00.000Z', null, []);
+    await buildDocumentChanges(deps, settings, 'DEMO-1');
+    // Act
+    const result = await unlinkCommit({ store }, settings, 'DEMO-1', 'DOC/documents', 'c1');
+    // Assert
+    expect(result).toEqual({ removedCompares: 1, compareNeeded: false });
+    expect(store.findingDetail('DEMO-1')?.documents).toEqual([]);
+  });
+
+  it('should keep the compares of a commit the tracker links too', async () => {
+    // Arrange
+    await finding('DEMO-1', [12], ['c1']);
+    store.linkCommit('DEMO-1', commit('c1'), '2026-12-01T00:00:00.000Z', null, []);
+    // Act
+    const result = await unlinkCommit({ store }, settings, 'DEMO-1', 'DOC/documents', 'c1');
+    // Assert
+    expect(result.removedCompares).toBe(0);
+    expect(store.findingDetail('DEMO-1')?.documents).toHaveLength(1);
   });
 });

@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, ExportFolder, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
 import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
-import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommit, type CandidateResult, type CandidateSearch, type LinkDeps, type NamedResult } from './commitLinks.ts';
+import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommit, type CandidateResult, type CandidateSearch, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
@@ -267,8 +267,17 @@ export class CoreService {
     });
   }
 
-  async unlinkCommit(key: string, repo: string, commitId: string): Promise<void> {
-    return trace('links.unlink', { finding: key }, () => unlinkCommit({ store: this.deps.store }, key, repo, commitId));
+  /** Takes a hand-made link back with what it brought into the documents; when no earlier compare
+   * shows the remaining commits, they are compared again at once. Refused while a job runs: the
+   * job may be comparing with the commit. */
+  async unlinkCommit(key: string, repo: string, commitId: string): Promise<UnlinkResult> {
+    return trace('links.unlink', { finding: key }, async () => {
+      const running = this.jobs.current();
+      if (running) throw new AppError('E-APP-409', `${running.label} is running; unlink when it has finished`, { job: running.id });
+      const result = await unlinkCommit({ store: this.deps.store }, await this.deps.settings.load(), key, repo, commitId);
+      if (result.compareNeeded && !this.jobs.current()) this.startJob({ kind: 'compare', keys: [key] });
+      return result;
+    });
   }
 
   // ---------------------------------------------------------------- export, reset

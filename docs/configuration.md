@@ -63,7 +63,10 @@ press Link, and a link made there stays through every sync until you press Unlin
 2. **Search code host**: recent commits ranked by their message, author, time and files.
 3. **Paste a link**: the same links, pasted by you.
 
-After linking, compare the documents again.
+After linking, compare the documents again. **Unlink** (beside the commit on the review item and
+in Development, for links you made) takes the link back and every comparison that holds the
+commit: the document shows its comparison from before the link again, or the remaining commits
+are compared at once when there is none.
 
 ## What an exported change activity holds
 

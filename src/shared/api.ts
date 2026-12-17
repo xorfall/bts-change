@@ -14,7 +14,7 @@
 
 import { z } from 'zod';
 import type { ConnectionReport, ResetResult, SettingsView } from '../core/application/coreService.ts';
-import type { CandidateResult, NamedResult } from '../core/application/commitLinks.ts';
+import type { CandidateResult, NamedResult, UnlinkResult } from '../core/application/commitLinks.ts';
 import type { ExportList, ExportResult } from '../core/application/exportActivity.ts';
 import type { ReviewImportSummary, SkippedHit, StoreCounts } from '../core/application/findingStore.ts';
 import type { ReviewImportPreview } from '../core/application/reviewImport.ts';
@@ -138,7 +138,7 @@ export interface Answers {
   readPastedLinks: NamedResult;
   searchCodeHost: CandidateResult;
   linkCommit: null;
-  unlinkCommit: null;
+  unlinkCommit: UnlinkResult;
   storeCounts: StoreCounts;
   reset: ResetResult;
   exportList: ExportList;

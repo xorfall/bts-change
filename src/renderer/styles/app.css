@@ -314,3 +314,7 @@ html[lang] { text-transform: none; }
 .export-ref { margin-top: auto; padding-top: var(--space-3); align-self: flex-start; }
 .ui-modal-body > .segmented { justify-self: start; align-self: flex-start; }
 input[type="checkbox"] { accent-color: var(--ink); }
+/* A commit the user linked, with its Unlink. */
+.linked-commit { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.grid-table .linked-commit { flex-wrap: nowrap; }
+.grid-table .linked-commit .ui-btn { min-height: 22px; padding: 2px 8px; }

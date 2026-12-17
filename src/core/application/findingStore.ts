@@ -148,8 +148,10 @@ export interface FindingStore {
 
   /** Links a commit by hand; the commit row is stored or completed first. */
   linkCommit(key: string, commit: Commit, linkedAt: string, score: number | null, reasons: readonly CandidateReason[]): void;
-  /** Removes a link made by hand. */
-  unlinkCommit(key: string, repoKey: string, commitId: string): void;
+  /** Removes a link made by hand, with every compare that holds the commit, so the document's
+   * compare from before the link is the current one again. A commit the tracker links too keeps
+   * its compares. Returns how many compares were removed. */
+  unlinkCommit(key: string, repoKey: string, commitId: string): number;
   manualLinks(key: string): ManualLink[];
   /** Every commit linked to any finding (tracker or by hand): commit id -> finding keys. */
   linkedCommitOwners(): Map<string, string[]>;

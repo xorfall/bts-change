@@ -540,8 +540,16 @@ export class SqliteFindingStore implements FindingStore {
     });
   }
 
-  unlinkCommit(key: string, repo: string, commitId: string): void {
-    this.tx(() => this.db.prepare('DELETE FROM manual_link WHERE finding_key=? AND repo_key=? AND commit_id=?').run(key, repo, commitId));
+  unlinkCommit(key: string, repo: string, commitId: string): number {
+    return this.tx(() => {
+      this.db.prepare('DELETE FROM manual_link WHERE finding_key=? AND repo_key=? AND commit_id=?').run(key, repo, commitId);
+      if (this.db.prepare('SELECT 1 FROM finding_commit WHERE finding_key=? AND repo_key=? AND commit_id=?').get(key, repo, commitId)) return 0;
+      const removed = this.db.prepare(`
+        DELETE FROM document_change WHERE finding_key=? AND repo_key=?
+          AND (head_commit=? OR EXISTS (SELECT 1 FROM json_each(document_change.linked_commits) WHERE value=?))`).run(key, repo, commitId, commitId);
+      if (Number(removed.changes)) this.db.prepare('UPDATE finding SET last_error=NULL WHERE key=?').run(key);
+      return Number(removed.changes);
+    });
   }
 
   manualLinks(key: string): ManualLink[] {

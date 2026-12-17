@@ -18,7 +18,7 @@
 
 import { rankCandidate, rankCandidates, type CandidateReason, type RankedCommit } from '../domain/commitCandidates.ts';
 import { repoKey, type Commit, type RepoRef } from '../domain/models.ts';
-import { acceptsDocument } from '../domain/ranges.ts';
+import { acceptsDocument, planRanges } from '../domain/ranges.ts';
 import { followLinks, messagesOf, reasonsOfLink, type Message, type NamedLink } from './messageCommits.ts';
 import { AppError, asAppError } from '../errors.ts';
 import { getLogger, withBaggage } from '../observability/log.ts';
@@ -200,7 +200,27 @@ export const linkCommit = (deps: LinkDeps, key: string, repo: RepoRef, commitId:
     deps.store.linkCommit(key, { ...commit, repo: { ...repo, ...(commit.repo.name ? { name: commit.repo.name } : {}) }, files, filesComplete: true }, deps.clock.nowIso(), score, reasons);
   }));
 
-export const unlinkCommit = (deps: Pick<LinkDeps, 'store'>, key: string, repo: string, commitId: string): Promise<void> =>
-  withBaggage({ finding: key }, () => log.span('unlink', { key, repo, commit: commitId }, async () => {
-    deps.store.unlinkCommit(key, repo, commitId);
+export interface UnlinkResult {
+  /** Compares that held the commit and were removed with the link. */
+  readonly removedCompares: number;
+  /** True when no stored compare shows what the finding's remaining commits did. */
+  readonly compareNeeded: boolean;
+}
+
+/** Takes back a link made by hand and what it brought into the finding's documents. */
+export const unlinkCommit = (deps: Pick<LinkDeps, 'store'>, settings: Settings, key: string, repo: string, commitId: string): Promise<UnlinkResult> =>
+  withBaggage({ finding: key }, () => log.span('unlink', { key, repo, commit: commitId }, async (sp) => {
+    const removedCompares = deps.store.unlinkCommit(key, repo, commitId);
+    const result = { removedCompares, compareNeeded: removedCompares > 0 && !comparesAreCurrent(deps.store, settings, key) };
+    sp.note({ ...result });
+    return result;
   }));
+
+/** True when every document the linked commits changed has a compare of exactly those commits. */
+const comparesAreCurrent = (store: FindingStore, settings: Settings, key: string): boolean => {
+  const documents = store.findingDetail(key)?.documents ?? [];
+  return planRanges(store.findingCommits(key), settings.documents).every((plan) => {
+    const current = documents.find((d) => d.repoKey === repoKey(plan.repo) && d.path === plan.path);
+    return current !== undefined && (current.strategy === 'manual' || [...current.linkedCommits].sort().join() === [...plan.linkedCommits].sort().join());
+  });
+};

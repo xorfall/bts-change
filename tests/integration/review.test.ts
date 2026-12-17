@@ -160,6 +160,26 @@ describe('commits linked by hand', () => {
     expect(core.findingDetail('DEMO-1').commits.some((c) => c.id === candidate.commit.id)).toBe(false);
   });
 
+  it('should bring the documents back as they were before the link when it is taken back', async () => {
+    // Arrange
+    const before = core.findingDetail('DEMO-1').documents;
+    const foreign = before[0]?.foreignCommits[0] as string;
+    const candidate = (await core.searchCodeHost('DEMO-1', {})).candidates.find((c) => c.commit.id === foreign);
+    if (!candidate) throw new Error('no candidate');
+    await core.linkCommit('DEMO-1', candidate.commit.repo, foreign, candidate.score, candidate.reasons);
+    await finish(() => core.startJob({ kind: 'compare', keys: ['DEMO-1'] }));
+    const linked = core.findingDetail('DEMO-1').documents;
+    const inFocus = core.aiFocus('ABC', 12).commits.find((c) => c.id === foreign);
+    // Act
+    const result = await core.unlinkCommit('DEMO-1', 'DOC/documents', foreign);
+    // Assert
+    expect(linked[0]?.linkedCommits).toContain(foreign);
+    expect(inFocus).toMatchObject({ linkedBy: 'manual', findingKey: 'DEMO-1' });
+    expect(result).toEqual({ removedCompares: 1, compareNeeded: false });
+    expect(core.findingDetail('DEMO-1').documents).toEqual(before);
+    expect(core.jobs.current()).toBeNull();
+  });
+
   it('should list skipped hits with the reason', () => {
     // Arrange / Act
     const hits = core.skippedHits();

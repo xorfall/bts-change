@@ -55,7 +55,8 @@ export interface AiFocus {
   readonly nearest: readonly MatchedChange[];
   /** Changes of the considered documents outside the matched ones. */
   readonly otherCount: number;
-  readonly commits: readonly CommitView[];
+  /** The covering findings' commits, each with the finding it is linked to. */
+  readonly commits: readonly (CommitView & { readonly findingKey: string })[];
   /** The other items the same findings cite, with their state. */
   readonly siblings: readonly Pick<AiRow, 'id' | 'itemNo' | 'state'>[];
 }
@@ -147,7 +148,7 @@ export const aiFocus = (store: FindingStore, docType: string, itemNo: number): A
   const others = all.filter((m) => !matchedSet.has(`${m.documentId}#${m.item.seq}`));
   const nearest = matched.length ? [] : nearestChanges(ref, others.map((m) => ({ ...m, location: m.item.location }))).map(({ documentId, path, item: change }) => ({ documentId, path, item: change }));
   const findingKeys = row.findings.map((f) => f.key);
-  const commits = findingKeys.flatMap((key) => ctx.detail(key)?.commits ?? []);
+  const commits = findingKeys.flatMap((key) => (ctx.detail(key)?.commits ?? []).map((c) => ({ ...c, findingKey: key })));
   const siblings = ctx.items
     .map((other, i) => ({ other, i }))
     .filter(({ other, i }) => i !== index && other.docType === docType && (ctx.covers[i]?.findings ?? []).some((f) => findingKeys.includes(f.key)))

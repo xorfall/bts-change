@@ -13,6 +13,7 @@ import { call, useCall } from '../lib/api.ts';
 import { dateTime, firstLine, plural, shortSha } from '../lib/format.ts';
 import type { Navigator } from '../lib/navigation.ts';
 import { AI_STATE_WORDS, BASIS_WORDS } from '../lib/states.ts';
+import { UNLINK_TITLE, useUnlink } from '../lib/unlink.ts';
 
 interface Props {
   id: string;
@@ -26,6 +27,7 @@ interface Props {
 export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onShowRef }: Props) => {
   const [docType, no] = [id.split('#')[0] ?? '', Number(id.split('#')[1])];
   const focus = useCall('aiFocus', [docType, no], [id, revision]);
+  const { busy, error: unlinkError, unlink } = useUnlink(onChanged);
   const f = focus.data;
   if (!f) return <section className="ai-focus">{focus.error ? <div className="ai-body"><ErrorNotice error={focus.error} /></div> : null}</section>;
   const { row, item } = f;
@@ -107,10 +109,15 @@ export const AiFocusPane = ({ id, revision, nav, onChanged, onOpenFinding, onSho
           </div>
           <div>
             <span className="ui-kicker">Commits</span>
-            <span className="chips">{f.commits.length ? f.commits.map((c) => <span key={c.id} className="chip mono" title={firstLine(c.message)}>{shortSha(c.id)}</span>) : <span className="ui-faint">None linked</span>}</span>
-            {f.commits.some((c) => c.linkedBy !== 'tracker') ? (
-              <span className="ui-muted">some linked by you</span>
-            ) : null}
+            <span className="chips">{f.commits.length ? f.commits.filter((c) => c.linkedBy === 'tracker').map((c) => <span key={`${c.findingKey}${c.id}`} className="chip mono" title={firstLine(c.message)}>{shortSha(c.id)}</span>) : <span className="ui-faint">None linked</span>}</span>
+            {f.commits.filter((c) => c.linkedBy === 'manual').map((c) => (
+              <span key={`${c.findingKey}${c.id}`} className="linked-commit">
+                <span className="chip mono" title={firstLine(c.message)}>{shortSha(c.id)}</span>
+                <span className="ui-muted">linked by you</span>
+                <Button kind="risk" disabled={busy !== null} title={UNLINK_TITLE} onClick={() => unlink(c.findingKey, c)}>{busy === c.id ? 'Unlinking…' : 'Unlink'}</Button>
+              </span>
+            ))}
+            {unlinkError ? <ErrorNotice error={unlinkError} compact /> : null}
           </div>
           <div>
             <span className="ui-kicker">Other items of {finding?.key ?? 'the finding'}</span>
