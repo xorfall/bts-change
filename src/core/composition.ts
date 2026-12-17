@@ -9,6 +9,7 @@
  *   settings.json          plain settings
  *   secrets.json           encrypted tokens
  *   data.sqlite            findings, development, document changes
+ *   investigation.json     the latest investigation, until it is started over or discarded
  *   artifacts/             document versions and redlines (content addressed)
  *   scratch/               temporary files of running operations
  *   logs/YYYY-MM-DD.jsonl  every log line
@@ -28,6 +29,7 @@ import { BitbucketServer } from './infrastructure/codehost/index.ts';
 import { DocxChangeActivityWriter, DocxTextReader, DocxTrackedChangeReader, makeEmptyBase, OpenXmlRedlineEngine, WordRedlineEngine } from './infrastructure/docx/index.ts';
 import { HttpClient, type HttpAuth } from './infrastructure/http/httpClient.ts';
 import { NodeTransport, type HttpTransport } from './infrastructure/http/transport.ts';
+import { JsonInvestigationFile } from './infrastructure/investigationFile.ts';
 import { LogDiagnostics } from './infrastructure/logDiagnostics.ts';
 import { DiskExportFolder } from './infrastructure/store/exportFolder.ts';
 import { FileArtifactStore } from './infrastructure/store/fileArtifactStore.ts';
@@ -137,6 +139,7 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
     activityWriter: new DocxChangeActivityWriter(),
     exportFolder: new DiskExportFolder(),
     documentText: new DocxTextReader(),
+    investigationFile: new JsonInvestigationFile(path.join(options.dataDir, 'investigation.json')),
     investigator: (current) => new OpencodeInvestigator(current.investigation),
     empty: { emptyOf: (bytes) => makeEmptyBase(bytes) },
     clock: { nowIso: () => new Date().toISOString() },
@@ -160,7 +163,7 @@ export const composeCore = (options: CoreOptions): ComposedCore => {
     ring,
     flushLogs,
     close: () => {
-      core.stopInvestigation(); // the agent's process must not outlive the app
+      core.close();
       flushLogs();
       store.close();
       sqlite.close();

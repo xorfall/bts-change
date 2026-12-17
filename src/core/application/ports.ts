@@ -118,6 +118,14 @@ export interface Investigator {
   forget(folder: string, session: string): Promise<void>;
 }
 
+/** Keeps the latest investigation over a restart. Never throws: a failure is logged. */
+export interface InvestigationFile {
+  /** What was written last, or null. */
+  read(): unknown;
+  write(data: unknown): void;
+  clear(): void;
+}
+
 export interface ChangeActivityResult {
   /** Comments written: one per run of neighbouring changes with the same label. */
   readonly comments: number;

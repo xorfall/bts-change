@@ -71,6 +71,10 @@ const STEPS: readonly Step[] = [
   { name: 'investigation-back', script: click('.back-btn'), waitMs: 700 },
   // Coming back must find the list where it was left; a failure is logged as a window error.
   { name: 'investigation-kept', script: `(() => { const at = document.querySelector('.investigation-body')?.scrollTop; if (at !== window.__kept) throw new Error('scroll lost: ' + at + ' instead of ' + window.__kept); })()` },
+  { name: 'investigation-enter', script: click('.suggestion-act .link-btn', 'Enter item'), waitMs: 400 },
+  { name: 'investigation-refused', script: `${type('.suggestion-entry input', 'AI-999')}; setTimeout(() => document.querySelector('.suggestion-entry').requestSubmit(), 150)`, waitMs: 700 },
+  { name: 'investigation-entered', script: `${type('.suggestion-entry input', 'AI-12')}; setTimeout(() => document.querySelector('.suggestion-entry').requestSubmit(), 150)`, waitMs: 700 },
+  { name: 'investigation-agrees', script: click('.suggestion-bar .segment', 'Agrees'), waitMs: 400 },
   { name: 'investigation-start-over', script: click('.investigation-head .ui-btn', 'Start over'), waitMs: 400 },
   { name: 'investigation-end', script: `${click('.investigation-head .ui-btn', 'Keep them')}; setTimeout(() => ${click('.rail-item', 'Review items')}, 200)`, waitMs: 700 },
   { name: 'export-choose', script: click('.ui-btn', 'Export…'), waitMs: 700 },

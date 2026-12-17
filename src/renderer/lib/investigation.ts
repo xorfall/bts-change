@@ -10,6 +10,9 @@ export interface InvestigationState {
   readonly error: ErrorView | null;
   /** Ticks or unticks suggestions; the export follows at once. */
   use(documentId: string, numbers: readonly number[], used: boolean): void;
+  /** Gives a change the items typed in; null takes them back. Answers why it was refused. */
+  enter(documentId: string, no: number, text: string | null): Promise<ErrorView | null>;
+  discard(): void;
 }
 
 export const useInvestigation = (jobs: { current: JobView | null; last: JobView | null }, revision: number): InvestigationState => {
@@ -32,5 +35,16 @@ export const useInvestigation = (jobs: { current: JobView | null; last: JobView 
       else setError(answer.error);
     });
   }, []);
-  return { view, error, use };
+  const enter = useCallback(async (documentId: string, no: number, text: string | null): Promise<ErrorView | null> => {
+    const answer = await call('enterItems', documentId, no, text);
+    if (answer.ok) setView(answer.value);
+    return answer.ok ? null : answer.error;
+  }, []);
+  const discard = useCallback((): void => {
+    void call('discardInvestigation').then((answer) => {
+      if (answer.ok) setView(answer.value);
+      else setError(answer.error);
+    });
+  }, []);
+  return { view, error, use, enter, discard };
 };

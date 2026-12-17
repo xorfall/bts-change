@@ -1,6 +1,8 @@
 /**
- * The investigation's state, in memory only: which documents were looked into, what the agent
- * decided, the steps as they happen, and why it stands still. The app forgets it when it closes.
+ * The investigation's state: which documents were looked into, what the agent decided, the steps
+ * as they happen, and why it stands still. There is one, the latest: starting over replaces it,
+ * Discard and Reset drop it. It is written to a file as it changes (`dump`, `load`), so closing
+ * or updating the app loses nothing.
  *
  * Every decided change is kept the moment it is decided, so a run that is stopped, or refused by
  * the model's provider for its quota, goes on later with the changes that are left.
@@ -10,7 +12,7 @@ import type { Confidence } from '../domain/agentAnswer.ts';
 import type { ItemRef } from '../domain/itemAssignment.ts';
 import type { ChangeItem } from '../domain/models.ts';
 import { AppError, type ErrorView } from '../errors.ts';
-import type { ChangeBasis, SuggestedItems } from './documentExport.ts';
+import { anyPlanId, byChange, type ChangeBasis, type SuggestedItems } from './documentExport.ts';
 import type { InvestigatorEvent, InvestigatorUsage } from './ports.ts';
 
 const MAX_STEPS = 500;
@@ -37,16 +39,25 @@ export interface Suggestion {
   readonly against: boolean;
   /** Whether the export takes it. */
   readonly used: boolean;
+  /** The rule stands: the agent agrees with it, or has nothing against it. */
+  readonly settled: boolean;
+  /** The items it could be, for choosing by hand. */
+  readonly candidates: readonly NamedItem[];
+  /** The items the user typed in: they win over the rule and the agent. Null: none. */
+  readonly entered: readonly NamedItem[] | null;
+}
+
+/** Items typed in by the user, with the names shown for them. */
+export interface EnteredItems {
+  readonly items: readonly ItemRef[];
+  readonly named: readonly NamedItem[];
 }
 
 /** A suggestion with what an export needs to apply it. */
-export interface KeptSuggestion extends Omit<Suggestion, 'no'> {
+export interface KeptSuggestion extends Omit<Suggestion, 'no' | 'entered'> {
   readonly items: readonly ItemRef[];
+  readonly candidateRefs: readonly ItemRef[];
 }
-
-/** What became of one asked change: a suggestion, or the rule stands (confirmed by the agent,
- * or the agent had nothing against it). */
-export type Decision = { readonly suggestion: KeptSuggestion } | { readonly confirmed: boolean };
 
 export type DocumentState = 'waiting' | 'preparing' | 'asking' | 'done' | 'paused' | 'stopped' | 'failed';
 
@@ -58,9 +69,8 @@ export interface InvestigatedDocument {
   readonly total: number | null;
   readonly decided: number;
   readonly batch: { readonly no: number; readonly of: number } | null;
+  /** Every decided change, in document order; the settled ones have nothing to decide. */
   readonly suggestions: readonly Suggestion[];
-  /** Answers that only confirm what a rule had decided: not listed. */
-  readonly confirmed: number;
   readonly error: ErrorView | null;
 }
 
@@ -77,7 +87,12 @@ export interface InvestigationStep {
 /** paused: the agent cannot go on (quota, its own failure); stopped: the user stopped it. */
 export type RunState = 'idle' | 'running' | 'paused' | 'stopped' | 'done';
 
+/** Grows when the view changes so that an older window could not read it. */
+const FORMAT = 2;
+
 export interface InvestigationView {
+  /** Absent in the app's first two versions: a window that finds none speaks to an older app. */
+  readonly format: typeof FORMAT;
   readonly state: RunState;
   /** Why it is paused. */
   readonly reason: ErrorView | null;
@@ -89,6 +104,12 @@ export interface InvestigationView {
   readonly ref: string | null;
 }
 
+interface DecidedChange {
+  readonly no: number;
+  readonly order: number;
+  kept: KeptSuggestion;
+}
+
 interface Entry {
   readonly documentId: string;
   readonly name: string;
@@ -97,10 +118,32 @@ interface Entry {
   batch: { readonly no: number; readonly of: number } | null;
   error: ErrorView | null;
   /** By `PreparedChange.id`, in the order decided; `order` is the change's place in the document. */
-  readonly decisions: Map<string, { readonly no: number; readonly order: number; decision: Decision }>;
+  readonly decisions: Map<string, DecidedChange>;
+  /** The user's own entries by change. They outlive starting over. */
+  entered: Map<string, EnteredItems>;
 }
 
-const suggestionOf = (d: Decision): KeptSuggestion | null => ('suggestion' in d ? d.suggestion : null);
+/** An investigation as a file holds it. */
+export interface SavedInvestigation {
+  readonly format: typeof FORMAT;
+  readonly state: RunState;
+  readonly reason: ErrorView | null;
+  readonly startedAt: string | null;
+  readonly endedAt: string | null;
+  readonly ref: string | null;
+  readonly usage: InvestigatorUsage;
+  readonly steps: readonly InvestigationStep[];
+  readonly documents: readonly (Omit<Entry, 'decisions' | 'entered'> & { readonly decisions: readonly (readonly [string, DecidedChange])[]; readonly entered: readonly (readonly [string, EnteredItems])[] })[];
+}
+
+/** True for what `dump` wrote (checked in its outline: the file is the app's own). */
+export const isSavedInvestigation = (value: unknown): value is SavedInvestigation => {
+  const saved = value as Partial<SavedInvestigation> | null;
+  return typeof saved === 'object' && saved !== null && saved.format === FORMAT && typeof saved.state === 'string' && Array.isArray(saved.steps) && Array.isArray(saved.documents)
+    && saved.documents.every((d) => typeof d.documentId === 'string' && Array.isArray(d.decisions) && Array.isArray(d.entered));
+};
+
+export const SAVED_FORMAT = FORMAT;
 
 export class InvestigationBoard {
   private readonly now: () => string;
@@ -129,7 +172,7 @@ export class InvestigationBoard {
     for (const { documentId, name } of documents) {
       const entry = keep ? this.entries.get(documentId) : undefined;
       if (entry) Object.assign(entry, { state: 'waiting', error: null, batch: null });
-      else this.entries.set(documentId, { documentId, name, state: 'waiting', total: null, batch: null, error: null, decisions: new Map() });
+      else this.entries.set(documentId, { documentId, name, state: 'waiting', total: null, batch: null, error: null, decisions: new Map(), entered: this.entries.get(documentId)?.entered ?? new Map() });
     }
     this.state = 'running';
     this.reason = null;
@@ -163,20 +206,22 @@ export class InvestigationBoard {
     this.onChange(null);
   }
 
-  decide(documentId: string, changeId: string, order: number, decision: Decision): void {
+  decide(documentId: string, changeId: string, order: number, kept: KeptSuggestion): void {
     const { decisions } = this.entry(documentId);
-    decisions.set(changeId, { no: decisions.size + 1, order, decision });
+    decisions.set(changeId, { no: decisions.size + 1, order, kept });
   }
 
   isDecided(documentId: string, changeId: string): boolean {
-    return this.entries.get(documentId)?.decisions.has(changeId) ?? false;
+    const decisions = this.entries.get(documentId)?.decisions;
+    return decisions ? byChange(decisions, changeId) !== undefined : false;
   }
 
   /** Forgets decisions on changes that are no longer asked about (the document was compared
    * again in between). */
   keepOnly(documentId: string, changeIds: ReadonlySet<string>): void {
     const { decisions } = this.entry(documentId);
-    for (const id of decisions.keys()) if (!changeIds.has(id)) decisions.delete(id);
+    const loose = new Set([...changeIds].map(anyPlanId));
+    for (const id of decisions.keys()) if (!changeIds.has(id) && !loose.has(id)) decisions.delete(id);
   }
 
   clear(): void {
@@ -188,47 +233,90 @@ export class InvestigationBoard {
     this.endedAt = null;
     this.ref = null;
     this.usage = { modelCalls: 0, tokens: null };
+    this.onChange(null);
   }
 
-  /** Documents a run did not finish, in their order. */
-  unfinished(): string[] {
-    return [...this.entries.values()].filter((e) => e.state !== 'done').map((e) => e.documentId);
+  /** Everything, as plain data for a file. */
+  dump(): SavedInvestigation {
+    return {
+      format: FORMAT, state: this.state, reason: this.reason, startedAt: this.startedAt, endedAt: this.endedAt, ref: this.ref, usage: this.usage, steps: this.steps,
+      documents: [...this.entries.values()].map((e) => ({ ...e, decisions: [...e.decisions], entered: [...e.entered] })),
+    };
+  }
+
+  /** Takes a saved investigation in. One that was running when the app ended reads as stopped. */
+  load(saved: SavedInvestigation): void {
+    const cut = saved.state === 'running';
+    this.entries.clear();
+    for (const d of saved.documents) {
+      this.entries.set(d.documentId, {
+        ...d, batch: null, state: cut && ['waiting', 'preparing', 'asking'].includes(d.state) ? 'stopped' : d.state, decisions: new Map(d.decisions), entered: new Map(d.entered),
+      });
+    }
+    this.steps = [...saved.steps];
+    this.nextStep = (this.steps[this.steps.length - 1]?.no ?? 0) + 1;
+    this.state = cut ? 'stopped' : saved.state;
+    this.reason = saved.reason;
+    this.startedAt = saved.startedAt;
+    this.endedAt = saved.endedAt ?? this.steps[this.steps.length - 1]?.at ?? saved.startedAt;
+    this.ref = saved.ref;
+    this.usage = saved.usage;
   }
 
   view(): InvestigationView {
     return {
-      state: this.state, reason: this.reason, startedAt: this.startedAt, endedAt: this.endedAt, usage: this.usage, ref: this.ref, steps: this.steps,
+      format: FORMAT, state: this.state, reason: this.reason, startedAt: this.startedAt, endedAt: this.endedAt, usage: this.usage, ref: this.ref, steps: this.steps,
       documents: [...this.entries.values()].map((e) => {
-        const decided = [...e.decisions.values()].sort((a, b) => a.order - b.order);
+        const decided = [...e.decisions].map(([changeId, d]) => ({ changeId, ...d })).sort((a, b) => a.order - b.order);
         return {
           documentId: e.documentId, name: e.name, state: e.state, total: e.total, decided: decided.length, batch: e.batch, error: e.error,
-          confirmed: decided.filter((d) => 'confirmed' in d.decision && d.decision.confirmed).length,
-          suggestions: decided.flatMap(({ no, decision }) => {
-            const kept = suggestionOf(decision);
-            if (!kept) return [];
-            const { items: _items, ...view } = kept;
-            return [{ no, ...view }];
+          suggestions: decided.map(({ changeId, no, kept }) => {
+            const { items: _items, candidateRefs: _refs, ...view } = kept;
+            const entered = e.entered.get(changeId);
+            return { no, ...view, used: entered ? true : view.used, entered: entered?.named ?? null };
           }),
         };
       }),
     };
   }
 
-  /** Ticks or unticks suggestions; one without an answer stays out. */
+  /** Ticks or unticks suggestions; one without an answer stays out. Unticking takes the user's
+   * own entry back too. */
   use(documentId: string, numbers: readonly number[], used: boolean): void {
     const chosen = new Set(numbers);
-    for (const entry of this.entry(documentId).decisions.values()) {
-      const kept = suggestionOf(entry.decision);
-      if (kept?.items.length && chosen.has(entry.no)) entry.decision = { suggestion: { ...kept, used } };
+    const entry = this.entry(documentId);
+    for (const [changeId, decision] of entry.decisions) {
+      if (!chosen.has(decision.no)) continue;
+      if (!used) entry.entered.delete(changeId);
+      if (decision.kept.items.length && !decision.kept.settled) decision.kept = { ...decision.kept, used };
     }
+    this.onChange(null);
   }
 
-  /** The ticked suggestions by document and change, for the export. */
+  /** The items a suggestion may be given by hand, as references. */
+  candidatesOf(documentId: string, no: number): readonly ItemRef[] {
+    return this.decisionOf(documentId, no).kept.candidateRefs;
+  }
+
+  /** Sets what the user typed in for a change; null takes it back. */
+  enter(documentId: string, no: number, entered: EnteredItems | null): void {
+    const { changeId } = this.decisionOf(documentId, no);
+    if (entered) this.entry(documentId).entered.set(changeId, entered);
+    else this.entry(documentId).entered.delete(changeId);
+    this.onChange(null);
+  }
+
+  /** What the export takes, by document and change: the user's entries and the ticked answers. */
   accepted(): Map<string, SuggestedItems> {
-    return new Map([...this.entries.values()].map((e) => [e.documentId, new Map([...e.decisions].flatMap(([id, { decision }]) => {
-      const kept = suggestionOf(decision);
-      return kept?.used ? [[id, kept.items] as const] : [];
-    }))]));
+    return new Map([...this.entries.values()].map((e) => [e.documentId, new Map<string, { items: readonly ItemRef[]; byUser: boolean }>([
+      ...[...e.decisions].flatMap(([id, { kept }]) => (kept.used ? [[id, { items: kept.items, byUser: false }] as const] : [])),
+      ...[...e.entered].map(([id, { items }]) => [id, { items, byUser: true }] as const),
+    ])]));
+  }
+
+  private decisionOf(documentId: string, no: number): { readonly changeId: string; readonly kept: KeptSuggestion } {
+    for (const [changeId, decision] of this.entry(documentId).decisions) if (decision.no === no) return { changeId, kept: decision.kept };
+    throw new AppError('E-APP-404', `suggestion ${no}`);
   }
 
   private entry(documentId: string): Entry {

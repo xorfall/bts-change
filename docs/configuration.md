@@ -12,6 +12,7 @@ never in this repository.
 | `settings.json` | settings (no secrets) |
 | `secrets.json` | access tokens and passwords, encrypted for the current OS account |
 | `data.sqlite` | work items, activity, development, document comparisons |
+| `investigation.json` | the latest investigation, until it is started over or discarded |
 | `artifacts/` | document versions and redlines, named by their SHA-256 |
 | `logs/` | logs (see diagnostics.md) |
 
@@ -109,8 +110,9 @@ and no date is written.
 Optional, in its own place: **Investigation** lets a local agent (opencode, run without a window)
 look into the changes the rules cannot settle: those that stay with several items, those marked
 `AI-?`, and those a section or a commit message decided among several items. It can be run as often as you
-like before exporting. Nothing it finds is stored: starting over replaces a document's
-suggestions, closing the app drops them.
+like before exporting. The latest investigation is kept in `investigation.json` in the data
+folder, also when the app closes or is updated; starting over replaces it, **Discard…** and
+Reset drop it.
 
 - For each document it gets a folder of plain text files: the spreadsheet's items with comments
   and responses, the work items with description and comments, the commits, the pull requests
@@ -130,7 +132,10 @@ suggestions, closing the app drops them.
 - An item's number opens it in Review items; Back returns to the same spot.
 - **Suggestions** lists them with the agent's reason. The export takes the ticked ones.
   At first those are ticked that fill what the rules left open; an answer against a rule, and an
-  unsure one, wait for you. Your own choices on the review item screen are never replaced.
+  unsure one, wait for you. Your own choices on the review item screen are never replaced by it.
+- **Enter item…** on any change takes your own answer (`63`, `AI-63, 68`, `ABC AI-7`). It wins over
+  the rule and the agent, goes into the export at once, and stays when you start over. **Agrees**
+  lists the changes on which the agent and the rule agree, to enter an item there too.
 - Drawings are seen only through the texts in them; a drawing follows its texts.
 
 Settings › Investigation: the program (a name on the PATH or a full path), the model

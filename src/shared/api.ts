@@ -110,6 +110,11 @@ export const REQUESTS = {
   investigation: z.tuple([]),
   /** Ticks (true) or unticks suggestions of one document by their numbers. */
   useSuggestions: z.tuple([z.string().min(3).max(2000), z.array(z.number().int().positive()).min(1).max(20_000), z.boolean()]),
+  discardInvestigation: z.tuple([]),
+  /** What an older app showed, as the window copied it (src/renderer/lib/rescue.ts). */
+  restoreInvestigation: z.tuple([z.string().max(100_000_000)]),
+  /** The items the user types in for one suggestion ("AI-63, 68"); null takes them back. */
+  enterItems: z.tuple([z.string().min(3).max(2000), z.number().int().positive(), z.string().max(500).nullable()]),
   openExportFolder: z.tuple([jobId]),
   diagnostics: z.tuple([z.string().max(2000)]),
   environment: z.tuple([]),
@@ -166,6 +171,9 @@ export interface Answers {
   stopInvestigation: null;
   investigation: InvestigationView;
   useSuggestions: InvestigationView;
+  enterItems: InvestigationView;
+  discardInvestigation: InvestigationView;
+  restoreInvestigation: InvestigationView;
   openExportFolder: { readonly opened: string };
   diagnostics: QueryResult;
   environment: Record<string, unknown>;

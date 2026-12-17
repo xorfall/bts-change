@@ -16,6 +16,7 @@ import { JobPill } from './components/JobPill.tsx';
 import { Mark } from './components/Mark.tsx';
 import { useCall, useJobs } from './lib/api.ts';
 import { useInvestigation } from './lib/investigation.ts';
+import { useRescue } from './lib/rescue.ts';
 import { describe, useNavigator, type Place } from './lib/navigation.ts';
 import { DiagnosticsScreen } from './screens/DiagnosticsScreen.tsx';
 import { FindingsScreen } from './screens/FindingsScreen.tsx';
@@ -54,7 +55,26 @@ const PLACES: readonly { key: Place; label: string }[] = [
   { key: 'settings', label: 'Settings' },
 ];
 
+/** Shown instead of the app when this window speaks to an older running app (lib/rescue.ts). */
+const OlderApp = ({ suggestions, running, problem }: { suggestions: number | null; running: boolean; problem: string | null }) => (
+  <div className="empty">
+    <p className="empty-title">{running ? 'Wait: the investigation is still running' : suggestions ? `${suggestions} suggestions saved` : 'The app was updated'}</p>
+    <div className="empty-text">
+      {running ? 'Its results are copied as they come. Close the app only when this text changes.'
+        : suggestions ? 'Close this window now and start the app again. The investigation is there, and you can type in items yourself.' : 'Close this window and start the app again.'}
+    </div>
+    {problem ? <Mark kind="warn" label={`Do not close it yet. The copy is not complete: ${problem}`} /> : null}
+  </div>
+);
+
 export const App = () => {
+  const [restored, setRestored] = useState(0);
+  const rescue = useRescue(useCallback(() => setRestored((n) => n + 1), []));
+  if (rescue.kind === 'checking') return null;
+  return rescue.kind === 'older' ? <OlderApp {...rescue} /> : <Shell key={restored} />;
+};
+
+const Shell = () => {
   const nav = useNavigator();
   const { location } = nav;
   const jobs = useJobs();

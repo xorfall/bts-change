@@ -3,10 +3,9 @@
  * before an export. Left, the documents with how far each is; right, the document's suggestions
  * or the steps as they happen. While it runs, one line always tells the newest step and how long
  * ago it was, whichever tab is open. When the agent cannot go on (quota), the run pauses, keeps
- * every answer and goes on from there.
+ * every answer and goes on from there. The user's own items win over the rule and the agent.
  *
- * Design: consultation 2026-12-17-1459. Nothing here is stored; the screen says so once. The
- * right pane follows the document being looked into until the user picks one.
+ * Design: consultation 2026-12-17-1459. The right pane follows the document being looked into until the user picks one.
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -20,7 +19,7 @@ import type { InvestigationState } from '../lib/investigation.ts';
 import type { Navigator } from '../lib/navigation.ts';
 import { INVESTIGATED_WORDS, RUN_WORDS } from '../lib/states.ts';
 import { ExportDialog } from './ExportDialog.tsx';
-import { SuggestionReview } from './SuggestionReview.tsx';
+import { isOpenSuggestion, SuggestionReview } from './SuggestionReview.tsx';
 
 type Tab = 'suggestions' | 'steps';
 
@@ -112,7 +111,7 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
   const agent = useCall('investigator', [], [revision, visible]);
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [tab, setTab] = useState<Tab | null>(null);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<'over' | 'discard' | null>(null);
   const [asking, setAsking] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<ErrorView | null>(null);
@@ -128,6 +127,7 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
   const notLookedAt = unfinished.filter((d) => d.total === null).length;
   const kept = (view?.documents ?? []).reduce((sum, d) => sum + d.decided, 0);
   const keptOfChosen = chosen.reduce((sum, d) => sum + (found.get(d.id)?.decided ?? 0), 0);
+  const typed = (view?.documents ?? []).reduce((sum, d) => sum + d.suggestions.filter((s) => s.entered).length, 0);
   const total = (view?.documents ?? []).reduce((sum, d) => sum + (d.total ?? 0), 0);
 
   const pickedId = nav.location.investigationDocument;
@@ -144,7 +144,7 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
 
   const start = async (ids: readonly string[], mode: 'new' | 'continue'): Promise<void> => {
     setError(null);
-    setConfirming(false);
+    setConfirming(null);
     setAsking(true);
     if (mode === 'new') setTab(null);
     const answer = await call('startInvestigation', [...ids], mode);
@@ -173,17 +173,19 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
             {view.usage.modelCalls ? <span className="ui-num">{plural(view.usage.modelCalls, 'model call')}{view.usage.tokens === null ? '' : ` · ${(view.usage.tokens / 1000).toFixed(1)}k tokens`}</span> : null}
             {view.ref ? <button type="button" className="link-btn mono" onClick={() => onShowRef(view.ref as string)}>ref {view.ref}</button> : null}
           </>
-        ) : <span>opencode suggests a review item for the changes the rules leave open. Nothing is saved: closing the app drops it.</span>}
+        ) : <span>opencode suggests a review item for the changes the rules leave open. It stays until you start over or discard it.</span>}
         <span className="toolbar-end">
           {running ? <Button onClick={stop}>Stop</Button> : confirming ? (
             <>
-              <span>Starting over drops {plural(keptOfChosen, 'decision')}</span>
-              <Button onClick={() => setConfirming(false)}>Keep them</Button>
-              <Button kind="primary" disabled={cannot} onClick={() => void start(chosen.map((d) => d.id), 'new')}>Start over</Button>
+              <span>{confirming === 'over' ? `Starting over drops ${plural(keptOfChosen, 'decision')}; items you typed in stay` : `Discarding drops ${plural(kept, 'decision')}${typed ? ` and ${plural(typed, 'item')} you typed in` : ''}`}</span>
+              <Button onClick={() => setConfirming(null)}>Keep them</Button>
+              {confirming === 'over' ? <Button kind="primary" disabled={cannot} onClick={() => void start(chosen.map((d) => d.id), 'new')}>Start over</Button>
+                : <Button kind="danger" onClick={() => { setConfirming(null); investigation.discard(); }}>Discard</Button>}
             </>
           ) : (
             <>
-              <Button kind={kept ? 'default' : 'primary'} disabled={cannot || !chosen.length} title={why} onClick={() => (keptOfChosen ? setConfirming(true) : void start(chosen.map((d) => d.id), 'new'))}>
+              {view?.documents.length ? <Button kind="ghost" onClick={() => setConfirming('discard')}>Discard…</Button> : null}
+              <Button kind={kept ? 'default' : 'primary'} disabled={cannot || !chosen.length} title={why} onClick={() => (keptOfChosen ? setConfirming('over') : void start(chosen.map((d) => d.id), 'new'))}>
                 {keptOfChosen ? 'Start over with' : 'Investigate'} {plural(chosen.length, 'document')}
               </Button>
               {kept ? <Button kind={unfinished.length ? 'default' : 'primary'} onClick={() => setExporting(true)} title="Word files that take the ticked suggestions">Export…</Button> : null}
@@ -220,7 +222,8 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
               {documents.map((d) => {
                 const state = found.get(d.id);
                 const words = state ? INVESTIGATED_WORDS[state.state] : null;
-                const unsettled = state ? state.suggestions.filter((s) => !s.proposed.length).length : 0;
+                const open = state ? state.suggestions.filter(isOpenSuggestion) : [];
+                const unsettled = open.filter((s) => !s.proposed.length && !s.entered).length;
                 return (
                   <div key={d.id} className={`ai-row investigation-doc${d.id === shownId ? ' is-selected' : ''}`}>
                     <input type="checkbox" checked={!left.has(d.id)} disabled={running} onChange={() => toggle(d.id)} aria-label={`Investigate ${d.name}`} />
@@ -229,7 +232,7 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
                       {words && state ? (
                         <>
                           <Mark kind={words.mark} label={`${words.label}${state.total === null ? '' : state.total === 0 ? ' · nothing to decide' : ` · ${state.decided} of ${state.total} decided`}`} />
-                          {state.suggestions.length ? <span className="ui-muted ui-num">{plural(state.suggestions.length, 'suggestion')} · {state.suggestions.filter((s) => s.used).length} used{unsettled ? ` · ${unsettled} not known` : ''}</span> : null}
+                          {open.length ? <span className="ui-muted ui-num">{plural(open.length, 'suggestion')} · {open.filter((s) => s.used).length} used{unsettled ? ` · ${unsettled} not known` : ''}</span> : null}
                         </>
                       ) : <span className="ui-muted">{itemsText(d.items)}</span>}
                     </button>
@@ -240,15 +243,15 @@ export const InvestigationScreen = ({ nav, jobs, revision, visible, investigatio
           </aside>
           <section className="ai-focus" aria-label={shownName}>
             <div className="investigation-title"><strong className="mono">{shownName}</strong>{shown?.error ? <ErrorNotice error={shown.error} compact /> : null}</div>
-            <Tabs<Tab> active={showing} onChange={setTab} tabs={[{ key: 'suggestions', label: 'Suggestions', count: shown?.suggestions.length ?? 0 }, { key: 'steps', label: 'Steps', count: steps.length }]} />
+            <Tabs<Tab> active={showing} onChange={setTab} tabs={[{ key: 'suggestions', label: 'Suggestions', count: shown?.suggestions.filter(isOpenSuggestion).length ?? 0 }, { key: 'steps', label: 'Steps', count: steps.length }]} />
             {showing === 'steps' ? <Steps key={shownId ?? ''} steps={steps} running={running} /> : shown?.suggestions.length ? (
               <div className="investigation-body">
                 <SuggestionReview key={`${shown.documentId}-${view?.steps[0]?.no ?? 0}`} document={shown} onUse={(numbers, used) => investigation.use(shown.documentId, numbers, used)}
-                  onOpenItem={(itemKey) => nav.push({ place: 'review', reviewItem: itemKey })} />
+                  onEnter={(no, text) => investigation.enter(shown.documentId, no, text)} onOpenItem={(itemKey) => nav.push({ place: 'review', reviewItem: itemKey })} />
               </div>
             ) : (
               <Empty title={shown?.state === 'done' ? 'Nothing to decide' : 'No suggestion yet'}>
-                {shown?.state === 'done' ? (shown.confirmed ? `The agent agrees with the rules on ${plural(shown.confirmed, 'change')}.` : 'The rules settle every change of this document.') : 'Suggestions appear here batch by batch while the investigation runs.'}
+                {shown?.state === 'done' ? 'The rules settle every change of this document.' : 'Suggestions appear here batch by batch while the investigation runs.'}
               </Empty>
             )}
           </section>

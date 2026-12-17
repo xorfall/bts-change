@@ -9,8 +9,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildDocumentChanges } from '../../src/core/application/buildDocumentChanges.ts';
 import { exportActivity, exportList, type ExportDeps } from '../../src/core/application/exportActivity.ts';
-import { investigateChanges, type InvestigationMode } from '../../src/core/application/investigateChanges.ts';
-import { InvestigationBoard } from '../../src/core/application/investigationBoard.ts';
+import { enteredItems, investigateChanges, type InvestigationMode } from '../../src/core/application/investigateChanges.ts';
+import { InvestigationBoard, isSavedInvestigation } from '../../src/core/application/investigationBoard.ts';
+import { rescuedInvestigation } from '../../src/core/application/investigationRescue.ts';
+import { ItemIndex } from '../../src/core/application/itemIndex.ts';
 import type { CodeHost, Investigator } from '../../src/core/application/ports.ts';
 import { defaultSettings, type Settings } from '../../src/core/application/settings.ts';
 import type { Commit, RepoRef } from '../../src/core/domain/models.ts';
@@ -137,7 +139,8 @@ describe('investigateChanges', () => {
     expect(after.file.suggested).toBe(1);
     expect(summary.summary).toBe('2 suggestions, 1 of 1 document done');
     expect(board.view()).toMatchObject({ state: 'done', usage: { modelCalls: 1, tokens: 100 } });
-    expect(board.view().documents[0]).toMatchObject({ state: 'done', total: 3, decided: 3, confirmed: 1, suggestions: [
+    expect(board.view().documents[0]).toMatchObject({ state: 'done', total: 3, decided: 3, suggestions: [
+      { settled: true, rule: [{ label: 'AI-12' }], proposed: [{ label: 'AI-12' }], used: false },
       { rule: [{ label: 'AI-12', itemKey: 'ABC#12' }, { label: 'AI-20', itemKey: 'ABC#20' }], proposed: [], used: false }, { proposed: [{ label: 'AI-20' }], used: true, against: false },
     ] });
   });
@@ -247,5 +250,75 @@ describe('investigateChanges', () => {
     expect(agent.prompts[2]).toContain('Decide for these 5 changes');
     expect(after).toMatchObject({ state: 'done', reason: null, documents: [{ state: 'done', total: 25, decided: 25 }] });
     expect(after.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['25 changes to decide in 2 batches', '5 changes to decide in 1 batch; 20 decided before']));
+  });
+
+  it('should put the user\'s own items first, over the rule and the agent, also after starting over', async () => {
+    // Arrange: 1 is settled by its section, 2 the agent does not know, 3 it gives to AI-20.
+    const replies = (): string => answers([1, ['AI-12']], [2, []], [3, ['AI-20']]);
+    await investigate(new ScriptedAgent(replies()));
+    const { documentId } = board.view().documents[0]!;
+    const enter = (no: number, text: string): void => board.enter(documentId, no, enteredItems(new ItemIndex(store), 'AI-', PATH, board.candidatesOf(documentId, no), text));
+    // Act
+    enter(1, '20');
+    enter(2, 'AI-12');
+    enter(3, 'AI-12, 20');
+    const first = await exported();
+    await investigate(new ScriptedAgent(replies()));
+    const again = await exported();
+    board.enter(documentId, 2, null);
+    // Assert
+    expect(first.authors).toEqual(['AI-20', 'AI-12', 'AI-12, AI-20']);
+    expect(again.authors).toEqual(first.authors);
+    expect((await exported()).authors).toEqual(['AI-20', 'AI-12, AI-20', 'AI-12, AI-20']);
+  });
+
+  it('should refuse a typed number that is none or not in the spreadsheet', () => {
+    const read = (text: string) => enteredItems(new ItemIndex(store), 'AI-', PATH, [], text);
+    expect(() => read('AI-99')).toThrow('ABC AI-99 is not in the spreadsheet');
+    expect(() => read('twelve')).toThrow('Not an item number: twelve');
+    expect(() => read(' , ')).toThrow('Type an item number, like AI-63');
+    expect(read('abc AI-12 ve 20').named.map((n) => n.label)).toEqual(['AI-12', 'AI-20']);
+  });
+
+  it('should be the same after the app was closed, and read a cut run as stopped', async () => {
+    // Arrange
+    await investigate(new ScriptedAgent(answers([1, ['AI-12']], [2, ['AI-12']], [3, ['AI-20']])));
+    const saved: unknown = JSON.parse(JSON.stringify(board.dump()));
+    const before = { view: board.view(), authors: (await exported()).authors };
+    // Act
+    board = new InvestigationBoard();
+    if (isSavedInvestigation(saved)) board.load(saved);
+    const cut = new InvestigationBoard();
+    if (isSavedInvestigation(saved)) cut.load({ ...saved, state: 'running', documents: saved.documents.map((d) => ({ ...d, state: 'asking' })) });
+    // Assert
+    expect(board.view()).toEqual(before.view);
+    expect((await exported()).authors).toEqual(before.authors);
+    expect(cut.view()).toMatchObject({ state: 'stopped', documents: [{ state: 'stopped', decided: 3 }] });
+    expect([null, {}, { format: 1, steps: [], documents: [] }].some(isSavedInvestigation)).toBe(false);
+  });
+
+  it('should take over what the app\'s first version showed, so it can be exported, changed and continued', async () => {
+    // Arrange: that version listed only open changes, with plain names.
+    await investigate(new ScriptedAgent(answers([1, ['AI-12']], [2, ['AI-12']], [3, ['AI-20']])));
+    const { documentId, name, suggestions } = board.view().documents[0]!;
+    const names = (items: readonly { label: string }[]): string[] => items.map((i) => i.label);
+    const old = JSON.stringify({ jobId: null, documents: [{
+      documentId, name, state: 'done', confirmed: 1, error: null, notes: [], at: AT,
+      suggestions: suggestions.filter((x) => !x.settled).map(({ change, basis, confidence, why, against, used, rule, proposed }, i) => ({ no: i + 1, change, basis, confidence, why, against, used, rule: names(rule), proposed: names(proposed) })),
+    }] });
+    const agent = new ScriptedAgent(answers([1, ['AI-12']]));
+    // Act
+    board = new InvestigationBoard();
+    board.load(rescuedInvestigation(old, new ItemIndex(store), 'AI-', AT));
+    const taken = (await exported()).authors;
+    board.enter(documentId, 2, enteredItems(new ItemIndex(store), 'AI-', PATH, board.candidatesOf(documentId, 2), '12'));
+    const changed = (await exported()).authors;
+    await investigate(agent, undefined, 'continue');
+    // Assert
+    expect(taken).toEqual(['AI-12', 'AI-12', 'AI-20']);
+    expect(changed).toEqual(['AI-12', 'AI-12', 'AI-12']);
+    expect(agent.prompts[0]).toContain('Decide for these 1 changes');
+    expect((await exported()).authors).toEqual(changed);
+    expect(() => rescuedInvestigation('{"documents":[{}]}', new ItemIndex(store), 'AI-', AT)).toThrow('E-APP-400');
   });
 });

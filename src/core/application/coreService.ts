@@ -7,12 +7,14 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, DocumentTextReader, ExportFolder, Investigator, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
+import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter, EngineAvailability, DocumentTextReader, ExportFolder, InvestigationFile, Investigator, IssueTracker, RedlineEngine, TrackedChangeReader, WorkbookReader } from './ports.ts';
 import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
 import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommits, type CandidateResult, type CandidateSearch, type CommitId, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
-import { investigateChanges, type InvestigationMode } from './investigateChanges.ts';
-import { InvestigationBoard, type InvestigationView } from './investigationBoard.ts';
+import { enteredItems, investigateChanges, type InvestigationMode } from './investigateChanges.ts';
+import { InvestigationBoard, isSavedInvestigation, type InvestigationView } from './investigationBoard.ts';
+import { rescuedInvestigation } from './investigationRescue.ts';
+import { ItemIndex } from './itemIndex.ts';
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
@@ -57,6 +59,7 @@ export interface CoreDeps {
   readonly activityWriter: ChangeActivityWriter;
   readonly exportFolder: ExportFolder;
   readonly documentText: DocumentTextReader;
+  readonly investigationFile: InvestigationFile;
   /** The local agent as the settings name it. */
   readonly investigator: (settings: Settings) => Investigator;
   readonly empty: EmptyDocumentFactory;
@@ -112,6 +115,8 @@ export interface ResetResult {
   readonly filesLeft: number;
 }
 
+/** Changes come in bursts; one write follows them. */
+const SAVE_DELAY_MS = 500;
 const STAGED_FILE_MS = 30 * 60_000;
 
 export class CoreService {
@@ -120,12 +125,33 @@ export class CoreService {
   private readonly staged = new Map<string, StagedFile>();
   /** Results of this session's exports by job id. */
   private readonly exports = new Map<number, ExportResult>();
-  /** The agent's suggestions, never stored: the app forgets them when it closes. */
+  /** The latest investigation, written to its file a moment after each change. */
   private readonly investigation = new InvestigationBoard();
   private investigating: AbortController | null = null;
+  private noteStep: (words: string) => void = () => undefined;
+  private saving: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: CoreDeps) {
     this.deps = deps;
+    const saved = deps.investigationFile.read();
+    if (isSavedInvestigation(saved)) this.investigation.load(saved);
+    this.investigation.onChange = (words) => {
+      if (words) this.noteStep(words);
+      this.saving ??= setTimeout(() => this.saveInvestigation(), SAVE_DELAY_MS);
+    };
+  }
+
+  private saveInvestigation(): void {
+    if (this.saving) clearTimeout(this.saving);
+    this.saving = null;
+    if (this.investigation.view().documents.length) this.deps.investigationFile.write(this.investigation.dump());
+    else this.deps.investigationFile.clear();
+  }
+
+  /** Stops what must not outlive the app and writes what is not on disk yet. */
+  close(): void {
+    this.stopInvestigation();
+    if (this.saving) this.saveInvestigation();
   }
 
   // ---------------------------------------------------------------- settings
@@ -330,7 +356,7 @@ export class CoreService {
   startInvestigation(ids: readonly string[], mode: InvestigationMode): JobView {
     const controller = new AbortController();
     const job = this.jobs.start('investigate', `Investigate ${plural(ids.length, 'document')}`, async (ctx) => {
-      this.investigation.onChange = (words) => { if (words) ctx.note(words); };
+      this.noteStep = (words) => ctx.note(words);
       try {
         const settings = await this.deps.settings.load();
         const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
@@ -342,6 +368,8 @@ export class CoreService {
         throw error;
       } finally {
         this.investigating = null;
+        this.noteStep = () => undefined;
+        this.saveInvestigation();
       }
     });
     this.investigating = controller;
@@ -362,6 +390,38 @@ export class CoreService {
   useSuggestions(documentId: string, numbers: readonly number[], used: boolean): InvestigationView {
     this.investigation.use(documentId, numbers, used);
     return this.investigationView();
+  }
+
+  /** Gives a change the items the user typed in ("AI-63, 68"); null takes them back. */
+  async enterItems(documentId: string, no: number, text: string | null): Promise<InvestigationView> {
+    if (text === null) this.investigation.enter(documentId, no, null);
+    else {
+      const { itemPrefix } = (await this.deps.settings.load()).titlePattern;
+      const path = documentId.split('\n')[1] ?? '';
+      const entered = enteredItems(new ItemIndex(this.deps.store), itemPrefix, path, this.investigation.candidatesOf(documentId, no), text);
+      this.investigation.enter(documentId, no, entered);
+      log.info('investigate.entered', 'The user gave a change its items', { path, suggestion: no, items: entered.items.length });
+    }
+    return this.investigationView();
+  }
+
+  /** Drops the investigation with everything the user ticked and typed in. */
+  discardInvestigation(): InvestigationView {
+    if (this.investigating) throw new AppError('E-APP-409', 'the investigation is running; stop it first');
+    this.investigation.clear();
+    log.info('investigate.discarded', 'The user discarded the investigation');
+    return this.investigationView();
+  }
+
+  /** Takes in what an older app showed (investigationRescue.ts); only when there is none here. */
+  async restoreInvestigation(text: string): Promise<InvestigationView> {
+    if (this.investigation.view().documents.length) throw new AppError('E-APP-409', 'there is an investigation already');
+    const { itemPrefix } = (await this.deps.settings.load()).titlePattern;
+    this.investigation.load(rescuedInvestigation(text, new ItemIndex(this.deps.store), itemPrefix, this.deps.clock.nowIso()));
+    this.saveInvestigation();
+    const view = this.investigationView();
+    log.info('investigate.restored', 'An investigation of the app before its update was taken over', { documents: view.documents.length, suggestions: view.documents.reduce((n, d) => n + d.suggestions.length, 0) });
+    return view;
   }
 
   async investigatorAvailability(): Promise<EngineAvailability> {

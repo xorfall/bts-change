@@ -82,8 +82,9 @@ export interface PreparedDocument {
   readonly steps: number;
 }
 
-/** Items an investigation found, by `PreparedChange.id`; only those the user lets through. */
-export type SuggestedItems = ReadonlyMap<string, readonly ItemRef[]>;
+/** Items an investigation found, by `PreparedChange.id`; only those the user lets through.
+ * `byUser`: typed in by the user, so they are the change's items whatever else is known. */
+export type SuggestedItems = ReadonlyMap<string, { readonly items: readonly ItemRef[]; readonly byUser: boolean }>;
 
 export interface ExportFile {
   readonly documentId: string;
@@ -166,6 +167,13 @@ export interface Plan {
 }
 
 const commitsNeeded = (s: Source): readonly string[] => (s.record.linkedCommits.length ? s.record.linkedCommits : s.record.headCommit ? [s.record.headCommit] : []);
+
+/** A change's id without the findings whose versions were joined: what a result has that was
+ * rebuilt from its shown form only (investigationRescue.ts). */
+export const anyPlanId = (changeId: string): string => `*${changeId.slice(changeId.indexOf('\n'))}`;
+
+/** Looks a change up by its id, else by its id without the findings. */
+export const byChange = <V>(map: ReadonlyMap<string, V>, changeId: string): V | undefined => map.get(changeId) ?? map.get(anyPlanId(changeId));
 
 /** A change the rules could not settle for sure: an investigation may say whose it is. */
 export const isOpen = (c: PreparedChange): boolean =>
@@ -448,8 +456,8 @@ export class DocumentExport {
   private withSuggestions(changes: readonly PreparedChange[], suggested: SuggestedItems): { readonly items: readonly ItemRef[] | null; readonly suggested: boolean }[] {
     const texts = new Map<number, { readonly items: readonly ItemRef[]; readonly suggested: boolean }[]>();
     const own = changes.map((c) => {
-      const found = isOpen(c) ? suggested.get(c.id) : undefined;
-      const result = { items: found ? uniqueItems([...c.chosen, ...found]) : c.items, suggested: Boolean(found) };
+      const found = isOpen(c) ? byChange(suggested, c.id) : undefined;
+      const result = { items: found ? uniqueItems([...(found.byUser ? [] : c.chosen), ...found.items]) : c.items, suggested: Boolean(found) };
       if (c.change.holder !== undefined && result.items) texts.set(c.change.holder, [...(texts.get(c.change.holder) ?? []), { items: result.items, suggested: result.suggested }]);
       return result;
     });

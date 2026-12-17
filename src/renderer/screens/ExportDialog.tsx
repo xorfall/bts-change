@@ -16,6 +16,7 @@ import { Button, Disclosure } from '../components/ui.tsx';
 import { call, useCall } from '../lib/api.ts';
 import { itemsText, plural } from '../lib/format.ts';
 import { EXPORT_WAITING_WORDS } from '../lib/states.ts';
+import { isOpenSuggestion } from './SuggestionReview.tsx';
 
 const itemNames = (items: readonly number[]): string => items.map((n) => `AI-${n}`).join(', ');
 
@@ -55,7 +56,7 @@ export const ExportDialog = ({ jobs, investigation, onOpenInvestigation, onClose
 
   const waiting = list.data?.waiting ?? [];
   const exporting = jobId !== null && !finished;
-  const found = new Map((investigation?.documents ?? []).map((d) => [d.documentId, d.suggestions]));
+  const found = new Map((investigation?.documents ?? []).map((d) => [d.documentId, d.suggestions.filter(isOpenSuggestion)]));
   const busy = jobs.current && !exporting ? `${jobs.current.label} is running` : undefined;
   const saved = result?.files.filter((f) => f.file).length ?? 0;
 

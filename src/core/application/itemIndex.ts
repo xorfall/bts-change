@@ -37,6 +37,15 @@ export class ItemIndex {
     return this.byId.has(itemId(ref));
   }
 
+  /** The item a bare number means in a document of type `own`: its own, else the only one with
+   * that number, else (unknown) its own. */
+  refOf(itemNo: number, own: string): ItemRef {
+    const ref = { docType: own, itemNo };
+    if (this.known(ref)) return ref;
+    const others = this.items.filter((i) => i.docType && i.itemNo === itemNo);
+    return others.length === 1 ? { docType: (others[0] as StoredReviewItem).docType, itemNo } : ref;
+  }
+
   /** The spreadsheet's row for an item; null when it has none. */
   item(ref: ItemRef): StoredReviewItem | null {
     return this.byId.get(itemId(ref)) ?? null;

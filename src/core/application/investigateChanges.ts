@@ -19,7 +19,8 @@
 
 import { readAgentAnswers, type AgentAnswer } from '../domain/agentAnswer.ts';
 import { isTextless } from '../domain/changeAttribution.ts';
-import { itemId, type ItemRef } from '../domain/itemAssignment.ts';
+import { itemId, uniqueItems, type ItemRef } from '../domain/itemAssignment.ts';
+import { readItemEntry } from '../domain/itemEntry.ts';
 import { repoKey } from '../domain/models.ts';
 import { AppError, asAppError, type ErrorCode } from '../errors.ts';
 import { currentRef, getLogger } from '../observability/log.ts';
@@ -27,7 +28,7 @@ import type { DocumentDeps } from './buildDocumentChanges.ts';
 import { DocumentExport, groupsOf, isOpen, unique, withItems, type ChangeBasis, type Group, type Plan, type PreparedChange, type PreparedDocument } from './documentExport.ts';
 import type { FindingFacts } from './findingStore.ts';
 import { AGENT_PROMPT, changesFile, commitsFile, correctionText, FILES, findingsFile, itemsFile, questionText, type AskedChange, type PullRequestText } from './investigationFiles.ts';
-import type { InvestigationBoard, NamedItem } from './investigationBoard.ts';
+import type { EnteredItems, InvestigationBoard, NamedItem } from './investigationBoard.ts';
 import { fileNameOf, ItemIndex } from './itemIndex.ts';
 import type { JobContext } from './jobs.ts';
 import { LABEL_SEPARATOR, type DocumentTextReader, type Investigator } from './ports.ts';
@@ -168,18 +169,13 @@ class DocumentInvestigation {
     const ruled = change.basis === 'section' || change.basis === 'message';
     const rule = change.items ?? [];
     const merged = [...new Map([...change.chosen, ...items].map((ref) => [itemId(ref), ref])).values()];
-    if (ruled && (!items.length || sameItems(merged, rule))) {
-      this.board.decide(this.group.id, change.id, change.change.seq, { confirmed: items.length > 0 });
-      return;
-    }
+    const settled = ruled && (!items.length || sameItems(merged, rule));
     const { kind, location, cell, container, segments, before, after, note } = change.change;
     this.board.decide(this.group.id, change.id, change.change.seq, {
-      suggestion: {
-        items, change: { kind, location, cell, container, segments, before, after, note },
-        rule: rule.map((ref) => this.named(ref, nameOf)), basis: change.basis, proposed: items.map((ref) => this.named(ref, nameOf)),
-        confidence: answer?.confidence ?? 'low', why: answer ? answer.why : 'The agent did not answer for this change.',
-        against: ruled, used: items.length > 0 && !ruled && answer?.confidence !== 'low',
-      },
+      items, candidateRefs: change.candidates, change: { kind, location, cell, container, segments, before, after, note },
+      rule: rule.map((ref) => this.named(ref, nameOf)), basis: change.basis, proposed: items.map((ref) => this.named(ref, nameOf)), candidates: change.candidates.map((ref) => this.named(ref, nameOf)),
+      confidence: answer?.confidence ?? 'low', why: answer ? answer.why : 'The agent did not answer for this change.',
+      settled, against: ruled && !settled, used: items.length > 0 && !ruled && answer?.confidence !== 'low',
     });
   }
 
@@ -277,8 +273,8 @@ export const investigateChanges = (deps: InvestigateDeps, settings: Settings, id
       ctx.advance(name);
       const seen = board.view().documents.find((d) => d.documentId === group.id);
       log.info('investigate.document', 'Document investigated', {
-        path: group.path, state: seen?.state, total: seen?.total, decided: seen?.decided, suggestions: seen?.suggestions.length, used: seen?.suggestions.filter((s) => s.used).length,
-        notKnown: seen?.suggestions.filter((s) => !s.proposed.length).length, against: seen?.suggestions.filter((s) => s.against).length, confirmed: seen?.confirmed,
+        path: group.path, state: seen?.state, total: seen?.total, decided: seen?.decided, suggestions: seen?.suggestions.filter((s) => !s.settled).length, used: seen?.suggestions.filter((s) => s.used).length,
+        notKnown: seen?.suggestions.filter((s) => !s.settled && !s.proposed.length).length, against: seen?.suggestions.filter((s) => s.against).length, settled: seen?.suggestions.filter((s) => s.settled).length, entered: seen?.suggestions.filter((s) => s.entered).length,
       });
     }
     if (!paused) {
@@ -287,7 +283,34 @@ export const investigateChanges = (deps: InvestigateDeps, settings: Settings, id
     }
     const { documents, usage } = board.view();
     const mine = documents.filter((d) => ids.includes(d.documentId));
-    const suggestions = mine.reduce((sum, d) => sum + d.suggestions.length, 0);
+    const suggestions = mine.reduce((sum, d) => sum + d.suggestions.filter((s) => !s.settled).length, 0);
     sp.note({ suggestions, state: paused ? 'paused' : signal.aborted ? 'stopped' : 'done', agent: availability.version, ...usage });
     return { paused, summary: `${paused ? 'Paused: ' : signal.aborted ? 'Stopped: ' : ''}${plural(suggestions, 'suggestion')}, ${mine.filter((d) => d.state === 'done').length} of ${plural(mine.length, 'document')} done` };
   });
+
+// ------------------------------------------------------------------ the user's own entry
+
+/** Reads what the user typed for a change of a document ("63", "AI-63, 68", "ABC AI-7") as the
+ * items it names. Refuses (E-APP-400, with words for the user) what is no item number, and a
+ * number the spreadsheet does not have for that document. */
+export const enteredItems = (index: ItemIndex, itemPrefix: string, path: string, candidates: readonly ItemRef[], text: string): EnteredItems => {
+  const { entries, unread } = readItemEntry(text, itemPrefix);
+  if (unread.length) throw new AppError('E-APP-400', `Not an item number: ${unread.join(', ')}`);
+  if (!entries.length) throw new AppError('E-APP-400', `Type an item number, like ${itemPrefix}63`);
+  const own = index.typeOfFile(path) ?? candidates[0]?.docType ?? '';
+  const items = uniqueItems(entries.map(({ docType, itemNo }): ItemRef => {
+    const among = candidates.filter((c) => c.itemNo === itemNo && (!docType || c.docType.toUpperCase() === docType));
+    if (among.length) return among[0] as ItemRef;
+    const ref = docType ? { docType, itemNo } : index.refOf(itemNo, own);
+    // Without a spreadsheet nothing can be looked up: the number is taken as it is.
+    if (index.items.length && !index.known(ref)) throw new AppError('E-APP-400', `${ref.docType} ${itemPrefix}${itemNo} is not in the spreadsheet`);
+    return ref;
+  }));
+  return {
+    items,
+    named: items.map((ref) => {
+      const item = index.item(ref);
+      return { label: `${ref.docType.toUpperCase() === own.toUpperCase() ? '' : `${ref.docType} `}${itemPrefix}${ref.itemNo}`, itemKey: item ? `${item.docType}#${item.itemNo}` : null };
+    }),
+  };
+};
