@@ -85,19 +85,35 @@ export interface DocumentTextReader {
   read(redlinePath: string): Promise<string>;
 }
 
+/** A sign of life of the agent, in words for the user. */
+export interface InvestigatorEvent {
+  /** model: a request to the model began; tool: it read or searched; thought: an excerpt of its
+   * reasoning; refused: the model's provider refused a request (the agent tries again itself). */
+  readonly kind: 'model' | 'tool' | 'thought' | 'refused';
+  readonly text: string;
+}
+
+export interface InvestigatorUsage {
+  readonly modelCalls: number;
+  /** null: not reported. */
+  readonly tokens: number | null;
+}
+
 export interface InvestigatorReply {
   /** Everything the agent wrote, in order. */
   readonly text: string;
   /** The agent's conversation, to go on with it or to have it forgotten. */
   readonly session: string | null;
+  readonly usage: InvestigatorUsage;
 }
 
 /** A local coding agent that reads a prepared folder and answers (infrastructure/agent/). */
 export interface Investigator {
   availability(): Promise<EngineAvailability>;
   /** `instructions`: the agent's standing orders. The agent may only read inside `folder`.
-   * Throws E-AGT-001..004; E-AGT-005 when `signal` stopped it. */
-  ask(request: { readonly folder: string; readonly instructions: string; readonly prompt: string; readonly session: string | null; readonly signal: AbortSignal }): Promise<InvestigatorReply>;
+   * Throws E-AGT-001..004; E-AGT-005 when `signal` stopped it; E-AGT-006 when the model's
+   * provider refuses for its quota. */
+  ask(request: { readonly folder: string; readonly instructions: string; readonly prompt: string; readonly session: string | null; readonly signal: AbortSignal; readonly onEvent: (event: InvestigatorEvent) => void }): Promise<InvestigatorReply>;
   /** Deletes the agent's own record of a conversation. Never throws: a failure is logged. */
   forget(folder: string, session: string): Promise<void>;
 }

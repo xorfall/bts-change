@@ -1,11 +1,12 @@
 /**
- * The agent's suggestions for one document, inside the export dialog: one flat list in document
- * order under sticky section titles. A tick means the export takes it. An answer against a rule
+ * The agent's suggestions for one document: one flat list in document order under sticky section
+ * titles. A tick means the export takes it. An item's name opens it in Review items; Back returns
+ * to the same place here. An answer against a rule
  * and an unsure one start unticked and say why; an answer of "not known" has nothing to tick.
  */
 
-import { useMemo, useState } from 'react';
-import type { InvestigatedDocument, Suggestion } from '../../shared/api.ts';
+import { Fragment, useMemo, useState } from 'react';
+import type { InvestigatedDocument, NamedItem, Suggestion } from '../../shared/api.ts';
 import { DiffText } from '../components/DiffText.tsx';
 import { Mark } from '../components/Mark.tsx';
 import { Button, Segmented } from '../components/ui.tsx';
@@ -17,14 +18,27 @@ type Filter = 'all' | 'used' | 'against' | 'unknown';
 const known = (s: Suggestion): boolean => s.proposed.length > 0;
 const MATCHES: Record<Filter, (s: Suggestion) => boolean> = { all: () => true, used: (s) => s.used, against: (s) => s.against, unknown: (s) => !known(s) };
 
-const Row = ({ suggestion: s, onUse }: { suggestion: Suggestion; onUse: (used: boolean) => void }) => (
-  <label className="suggestion">
-    <input type="checkbox" checked={s.used} disabled={!known(s)} onChange={(e) => onUse(e.target.checked)} aria-label={known(s) ? `Use ${s.proposed.join(', ')}` : 'No suggestion'} />
+const labels = (items: readonly NamedItem[]): string => items.map((i) => i.label).join(', ');
+
+const Items = ({ items, onOpenItem }: { items: readonly NamedItem[]; onOpenItem: (itemKey: string) => void }) => (
+  <>
+    {items.map((item, i) => (
+      <Fragment key={item.label}>
+        {i ? ', ' : ''}
+        {item.itemKey ? <button type="button" className="link-btn mono" title={`Open ${item.label} in Review items`} onClick={() => onOpenItem(item.itemKey as string)}>{item.label}</button> : item.label}
+      </Fragment>
+    ))}
+  </>
+);
+
+const Row = ({ suggestion: s, onUse, onOpenItem }: { suggestion: Suggestion; onUse: (used: boolean) => void; onOpenItem: (itemKey: string) => void }) => (
+  <div className="suggestion">
+    <input type="checkbox" checked={s.used} disabled={!known(s)} onChange={(e) => onUse(e.target.checked)} aria-label={known(s) ? `Use ${labels(s.proposed)}` : 'No suggestion'} />
     <div className="export-main">
       <div className="suggestion-verdict">
-        <span className="mono ui-muted">{s.rule.join(', ') || 'AI-?'}</span>
+        <span className="mono ui-muted">{s.rule.length ? <Items items={s.rule} onOpenItem={onOpenItem} /> : 'AI-?'}</span>
         <span className="arrow" aria-label="to">→</span>
-        {known(s) ? <strong className="mono">{s.proposed.join(', ')}</strong> : <Mark kind="unknown" label="Not known" />}
+        {known(s) ? <strong className="mono suggestion-proposed"><Items items={s.proposed} onOpenItem={onOpenItem} /></strong> : <Mark kind="unknown" label="Not known" />}
         {known(s) ? <span className="ui-muted">{CONFIDENCE_WORDS[s.confidence]}</span> : null}
         {s.against ? <Mark kind="warn" label={`Against the rule (${RULE_BASIS_WORDS[s.basis]})`} /> : null}
         {s.change.cell ? <span className="mono ui-faint">{s.change.cell}</span> : null}
@@ -32,10 +46,10 @@ const Row = ({ suggestion: s, onUse }: { suggestion: Suggestion; onUse: (used: b
       {s.why ? <span className="ui-muted suggestion-why">{s.why}</span> : null}
       <DiffText item={s.change} />
     </div>
-  </label>
+  </div>
 );
 
-export const SuggestionReview = ({ document, onUse }: { document: InvestigatedDocument; onUse: (numbers: readonly number[], used: boolean) => void }) => {
+export const SuggestionReview = ({ document, onUse, onOpenItem }: { document: InvestigatedDocument; onUse: (numbers: readonly number[], used: boolean) => void; onOpenItem: (itemKey: string) => void }) => {
   const [filter, setFilter] = useState<Filter>('all');
   // Rows chosen when the filter was pressed: ticking must not make the row leave at once.
   const [held, setHeld] = useState<ReadonlySet<number> | null>(null);
@@ -75,7 +89,7 @@ export const SuggestionReview = ({ document, onUse }: { document: InvestigatedDo
         {groups.map((g, i) => (
           <section key={`${g.location}-${i}`}>
             <div className="change-group">{g.location || 'Before the first heading'}<span className="ui-faint">{plural(g.items.length, 'change')}</span></div>
-            {g.items.map((s) => <Row key={s.no} suggestion={s} onUse={(used) => onUse([s.no], used)} />)}
+            {g.items.map((s) => <Row key={s.no} suggestion={s} onUse={(used) => onUse([s.no], used)} onOpenItem={onOpenItem} />)}
           </section>
         ))}
         {!shown.length ? <Mark kind="none" label="None of these" /> : null}

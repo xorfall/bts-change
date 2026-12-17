@@ -47,6 +47,7 @@ export const CATALOG = {
   'E-AGT-003': { title: 'Investigation timed out', hint: 'The agent did not finish in time; raise the time limit in Settings › Investigation.' },
   'E-AGT-004': { title: 'The agent gave no usable answer', hint: 'Its reply was not in the asked form, twice; try again or choose another model in Settings › Investigation.' },
   'E-AGT-005': { title: 'Investigation stopped', hint: 'You stopped it; what was found until then is kept.' },
+  'E-AGT-006': { title: 'The model refused: quota or rate limit', hint: 'What was decided is kept. Continue when the quota is free again, or change the model in Settings › Investigation first.' },
   'E-IMP-001': { title: 'File is not an Excel workbook', hint: 'Save it as .xlsx (Excel Workbook) and import again; .xls and .csv are not read.' },
   'E-IMP-002': { title: 'No header row found', hint: 'The sheet needs a header row with at least the No and comment columns; see the details for what was found.' },
   'E-IMP-003': { title: 'Spreadsheet could not be read', hint: 'The file is damaged or uses a feature this reader does not know; see details.' },

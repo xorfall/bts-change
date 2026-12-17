@@ -1,6 +1,6 @@
 /** Words and marks for states, in one table each (one word per state everywhere). */
 
-import type { FindingRow } from '../../shared/api.ts';
+import type { FindingRow, InvestigatedDocument, InvestigationView } from '../../shared/api.ts';
 import type { MarkKind } from '../components/Mark.tsx';
 
 export const DOCUMENT_STATE: Record<FindingRow['documentState'], { mark: MarkKind; label: string }> = {
@@ -53,6 +53,26 @@ export const ASSIGNMENT_WORDS: Record<'only' | 'chosen' | 'section' | 'message' 
   section: 'by its section',
   message: 'by the commit message',
   shared: 'not told apart: press the one it belongs to',
+};
+
+/** A document in the investigation. */
+export const INVESTIGATED_WORDS: Record<InvestigatedDocument['state'], { mark: MarkKind; label: string }> = {
+  waiting: { mark: 'none', label: 'Waiting' },
+  preparing: { mark: 'running', label: 'Comparing commits' },
+  asking: { mark: 'running', label: 'Asking' },
+  done: { mark: 'ok', label: 'Done' },
+  paused: { mark: 'warn', label: 'Paused' },
+  stopped: { mark: 'warn', label: 'Stopped' },
+  failed: { mark: 'failed', label: 'Failed' },
+};
+
+/** The whole investigation. */
+export const RUN_WORDS: Record<InvestigationView['state'], { mark: MarkKind; label: string }> = {
+  idle: { mark: 'none', label: 'Not started' },
+  running: { mark: 'running', label: 'Running' },
+  paused: { mark: 'warn', label: 'Paused' },
+  stopped: { mark: 'warn', label: 'Stopped by you' },
+  done: { mark: 'ok', label: 'Finished' },
 };
 
 /** How sure the investigation's agent was. */

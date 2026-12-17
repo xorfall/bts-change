@@ -23,7 +23,7 @@ import { buildDocx } from '../unit/docx/docxBuilder.ts';
 const PATH = 'docs/ABC.docx';
 const repo: RepoRef = { projectKey: 'DOC', slug: 'documents', name: 'documents', url: '' };
 const settings: Settings = { ...defaultSettings(), titlePattern: { ...defaultSettings().titlePattern, prefix: 'Sample Review', docTypes: ['ABC'] }, compare: { ...defaultSettings().compare, engine: 'openxml' } };
-const ctx = { step: () => undefined, advance: () => undefined, fail: () => undefined };
+const ctx = { step: () => undefined, advance: () => undefined, fail: () => undefined, note: () => undefined };
 
 /** Versions: id -> [parent, scope, inputs, outputs]. */
 const VERSIONS: Record<string, [string | null, string, string, string, string[]?]> = {

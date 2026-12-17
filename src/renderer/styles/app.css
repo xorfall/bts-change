@@ -308,17 +308,40 @@ html[lang] { text-transform: none; }
 .named-context { margin: 0; color: var(--ink-muted); font-style: italic; line-height: 1.5; }
 
 /* Export: the same body while choosing, running and done. */
-/* One height for choosing, investigating, reviewing and the result, so the buttons stay put. */
+/* One height for choosing, exporting and the result, so the buttons stay put. */
 .ui-modal-body:has(> .export-body) { flex: 0 1 520px; }
 .export-body { flex: 1 0 auto; display: flex; flex-direction: column; }
-.investigate-now { padding-bottom: var(--space-2); border-bottom: 1px solid var(--hairline); }
 .suggestion-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; }
 .suggestion { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
 .suggestion > input { margin: 2px 0 0; }
 .suggestion-verdict { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
 .suggestion-verdict .arrow { color: var(--ink-faint); }
 .suggestion-why { overflow-wrap: anywhere; }
-.suggestions .change-group { background: var(--surface-raised); top: -14px; }
+.suggestions .change-group { top: 0; }
+.suggestion-proposed .link-btn { font-weight: 650; color: var(--ink); }
+.suggestion .link-btn.mono { font-family: var(--font-mono); }
+
+/* Investigation: a head that never moves (fixed clock), one live line, documents and steps. */
+.investigation-head { min-height: 44px; }
+.investigation-clock { min-width: 5ch; }
+.investigation-live { display: flex; gap: var(--space-3); align-items: center; padding: 6px var(--space-4); border-bottom: 1px solid var(--hairline); background: var(--surface-subtle); min-width: 0; }
+.investigation-live > * { flex: none; }
+.investigation-live > .investigation-live-step { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.investigation-live-ago { min-width: 14ch; text-align: right; }
+.investigation-pause { margin: var(--space-2) var(--space-4); flex: none; }
+.investigation-work { grid-template-columns: 300px minmax(0, 1fr); }
+.investigation-pause + .investigation-work { border-top: 1px solid var(--hairline); }
+.investigation-doc { grid-template-columns: 18px minmax(0, 1fr); align-items: start; padding: 0 0 0 12px; }
+.investigation-doc > input { margin: 10px 0 0; }
+.investigation-doc > button { appearance: none; border: none; background: none; color: inherit; font: inherit; text-align: left; padding: 8px 12px 8px 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.investigation-name { overflow-wrap: anywhere; font-weight: 600; }
+.investigation-title { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4) 0; }
+.investigation-body { overflow: auto; min-height: 0; flex: 1 1 auto; padding: 0 var(--space-4) var(--space-4); }
+.investigation-steps-frame { position: relative; min-height: 0; flex: 1 1 auto; display: flex; }
+.investigation-steps { overflow: auto; min-height: 0; flex: 1 1 auto; padding: var(--space-2) var(--space-4) var(--space-4); }
+.investigation-step { display: grid; grid-template-columns: 8ch 16px minmax(0, 1fr); gap: var(--space-2); align-items: baseline; padding: 3px 0; overflow-wrap: anywhere; }
+.investigation-step.is-thought > :last-child, .investigation-step.is-model > :last-child { color: var(--ink-muted); }
+.investigation-latest { position: absolute; right: var(--space-4); bottom: var(--space-3); }
 .export-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--space-2); align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
 .export-row > input { margin: 2px 0 0; }
 .export-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

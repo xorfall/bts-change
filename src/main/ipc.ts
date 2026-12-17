@@ -86,7 +86,7 @@ export const registerIpc = (core: CoreService, ring: RingSink, trustedOrigins: (
       return folder ? core.startExport(ids, folder) : null;
     },
     investigator: () => core.investigatorAvailability(),
-    startInvestigation: (ids: string[]) => core.startInvestigation(ids),
+    startInvestigation: (ids: string[], mode: 'new' | 'continue') => core.startInvestigation(ids, mode),
     stopInvestigation: () => {
       core.stopInvestigation();
       return null;

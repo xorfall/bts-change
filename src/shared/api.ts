@@ -14,9 +14,9 @@
 
 import { z } from 'zod';
 import type { EngineAvailability } from '../core/application/ports.ts';
-import type { ConnectionReport, InvestigationView, ResetResult, SettingsView } from '../core/application/coreService.ts';
+import type { ConnectionReport, ResetResult, SettingsView } from '../core/application/coreService.ts';
 import type { CandidateResult, NamedResult, UnlinkResult } from '../core/application/commitLinks.ts';
-import type { InvestigatedDocument, Suggestion } from '../core/application/investigateChanges.ts';
+import type { InvestigatedDocument, InvestigationStep, InvestigationView, NamedItem, Suggestion } from '../core/application/investigationBoard.ts';
 import type { ExportList, ExportResult } from '../core/application/exportActivity.ts';
 import type { ReviewImportSummary, SkippedHit, StoreCounts } from '../core/application/findingStore.ts';
 import type { ReviewImportPreview } from '../core/application/reviewImport.ts';
@@ -105,7 +105,7 @@ export const REQUESTS = {
   exportResult: z.tuple([jobId]),
   /** Whether the local agent can be used, with the reason. */
   investigator: z.tuple([]),
-  startInvestigation: z.tuple([z.array(z.string().min(3).max(2000)).min(1).max(500)]),
+  startInvestigation: z.tuple([z.array(z.string().min(3).max(2000)).min(1).max(500), z.enum(['new', 'continue'])]),
   stopInvestigation: z.tuple([]),
   investigation: z.tuple([]),
   /** Ticks (true) or unticks suggestions of one document by their numbers. */
@@ -190,7 +190,7 @@ export interface BtsBridge {
 
 export type { Assignment, ItemRef };
 export type { AiFocus, AiList, AiRow, MatchedChange };
-export type { EngineAvailability, InvestigatedDocument, InvestigationView, Suggestion };
+export type { EngineAvailability, InvestigatedDocument, InvestigationStep, InvestigationView, NamedItem, Suggestion };
 export type { ExportList, ExportResult, NamedResult, StoreCounts };
 export type { CandidateResult, Citation, ReviewImportPreview, ReviewImportSummary, ReviewList, ReviewRow, SkippedHit };
 export type { Activity, ChangeItem, CommitView, ConnectionReport, DocumentChangeView, ErrorView, FindingDetail, FindingList, FindingRow, JobView, PullRequest, QueryResult, Segment, SettingsView };

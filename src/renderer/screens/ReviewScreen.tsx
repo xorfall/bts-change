@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import type { AiRow, JobView } from '../../shared/api.ts';
+import type { AiRow, InvestigationView, JobView } from '../../shared/api.ts';
 import { ErrorNotice } from '../components/ErrorNotice.tsx';
 import { Mark } from '../components/Mark.tsx';
 import { Button, Empty, Popover, Segmented } from '../components/ui.tsx';
@@ -27,6 +27,7 @@ interface Props {
   nav: Navigator;
   jobs: { current: JobView | null; history: readonly JobView[] };
   revision: number;
+  investigation: InvestigationView | null;
   onChanged: () => void;
   onOpenFinding: (key: string, tab?: 'documents' | 'development') => void;
   onShowRef: (ref: string) => void;
@@ -34,7 +35,7 @@ interface Props {
 
 const STATE_ORDER: readonly AiRow['state'][] = ['here', 'chosen', 'elsewhere', 'nocommit', 'notcompared', 'failed', 'nofinding', 'notype'];
 
-export const ReviewScreen = ({ nav, jobs, revision, onChanged, onOpenFinding, onShowRef }: Props) => {
+export const ReviewScreen = ({ nav, jobs, revision, investigation, onChanged, onOpenFinding, onShowRef }: Props) => {
   const list = useCall('aiList', [], [revision]);
   const [text, setText] = useState('');
   const [docType, setDocType] = useState('all');
@@ -154,7 +155,7 @@ export const ReviewScreen = ({ nav, jobs, revision, onChanged, onOpenFinding, on
         )}
       </div>
       {importDialog}
-      {exporting ? <ExportDialog jobs={jobs} onClose={() => setExporting(false)} onShowRef={(ref) => { setExporting(false); onShowRef(ref); }} /> : null}
+      {exporting ? <ExportDialog jobs={jobs} investigation={investigation} onOpenInvestigation={(id) => { setExporting(false); nav.push({ place: 'investigation', investigationDocument: id }); }} onClose={() => setExporting(false)} onShowRef={(ref) => { setExporting(false); onShowRef(ref); }} /> : null}
     </>
   );
 };

@@ -9,13 +9,14 @@ import { ago, plural } from '../lib/format.ts';
 import { Mark } from './Mark.tsx';
 import { Popover } from './ui.tsx';
 
-const jobMark = (job: JobView): 'running' | 'failed' | 'ok' => (job.state === 'running' ? 'running' : job.state === 'failed' ? 'failed' : 'ok');
+const JOB_MARKS: Record<JobView['state'], 'running' | 'failed' | 'ok' | 'warn'> = { running: 'running', failed: 'failed', done: 'ok', paused: 'warn' };
+const jobMark = (job: JobView): (typeof JOB_MARKS)[JobView['state']] => JOB_MARKS[job.state];
 
 const JobLine = ({ job, onShowRef }: { job: JobView; onShowRef: (ref: string) => void }) => (
   <div className="section">
     <div className="section-head">
       <Mark kind={jobMark(job)} label={job.label} />
-      <span className="section-meta">{job.state === 'running' ? job.step : ago(job.finishedAt)}</span>
+      <span className="section-meta">{job.state === 'running' ? job.activity?.text ?? job.step : ago(job.finishedAt)}</span>
       <span className="section-end"><button type="button" className="link-btn mono" onClick={() => onShowRef(job.ref)}>ref {job.ref}</button></span>
     </div>
     {job.summary ? <div className="ui-muted">{job.summary}</div> : null}
@@ -40,7 +41,7 @@ export const JobPill = ({ current, history, onShowRef }: { current: JobView | nu
     <Popover label="Jobs" trigger={(open, toggle) => (
       <button type="button" className="job-pill" aria-expanded={open} onClick={toggle}>
         {current ? <Mark kind="running" /> : last ? <Mark kind={jobMark(last)} /> : <Mark kind="none" />}
-        <span className="job-pill-text">{current ? `${current.label} · ${current.current ?? current.step}` : last ? `${last.label} · ${last.state === 'failed' ? 'failed' : 'done'} ${ago(last.finishedAt)}` : 'No job yet'}</span>
+        <span className="job-pill-text">{current ? `${current.label} · ${current.activity?.text ?? current.current ?? current.step}` : last ? `${last.label} · ${last.state} ${ago(last.finishedAt)}` : 'No job yet'}</span>
         {current?.total ? <span className="job-pill-count">{current.done}/{current.total}</span> : null}
       </button>
     )}>

@@ -7,22 +7,27 @@
  * batches whose each open change is. Every answer is checked: only an asked change, only its
  * own candidates (domain/agentAnswer.ts); a reply that fails is sent back once.
  *
- * What comes out are SUGGESTIONS. They live in memory only (InvestigationBoard): a new run
- * replaces a document's suggestions, closing the app forgets them, and an export takes only
+ * What comes out are SUGGESTIONS, kept in memory only (investigationBoard.ts); an export takes
  * those that are ticked. Ticked at first are the answers for changes the rules left open, unless
  * the agent was unsure; an answer against a rule waits for the user.
+ *
+ * Standing still: when the agent itself cannot go on (the provider's quota, a wrong key, a
+ * timeout) the whole run pauses, because the next document would fail the same way. A failure of
+ * one document alone (its versions cannot be read, unusable replies) lets the others go on.
+ * Either way a later run in mode "continue" asks only about what is not decided yet.
  */
 
-import { readAgentAnswers, type AgentAnswer, type Confidence } from '../domain/agentAnswer.ts';
+import { readAgentAnswers, type AgentAnswer } from '../domain/agentAnswer.ts';
 import { isTextless } from '../domain/changeAttribution.ts';
 import { itemId, type ItemRef } from '../domain/itemAssignment.ts';
-import { repoKey, type ChangeItem } from '../domain/models.ts';
-import { AppError, asAppError, type ErrorView } from '../errors.ts';
+import { repoKey } from '../domain/models.ts';
+import { AppError, asAppError, type ErrorCode } from '../errors.ts';
 import { currentRef, getLogger } from '../observability/log.ts';
 import type { DocumentDeps } from './buildDocumentChanges.ts';
-import { DocumentExport, groupsOf, isOpen, unique, withItems, type ChangeBasis, type Group, type Plan, type PreparedChange, type PreparedDocument, type SuggestedItems } from './documentExport.ts';
+import { DocumentExport, groupsOf, isOpen, unique, withItems, type ChangeBasis, type Group, type Plan, type PreparedChange, type PreparedDocument } from './documentExport.ts';
 import type { FindingFacts } from './findingStore.ts';
 import { AGENT_PROMPT, changesFile, commitsFile, correctionText, FILES, findingsFile, itemsFile, questionText, type AskedChange, type PullRequestText } from './investigationFiles.ts';
+import type { InvestigationBoard, NamedItem } from './investigationBoard.ts';
 import { fileNameOf, ItemIndex } from './itemIndex.ts';
 import type { JobContext } from './jobs.ts';
 import { LABEL_SEPARATOR, type DocumentTextReader, type Investigator } from './ports.ts';
@@ -31,85 +36,12 @@ import type { Settings } from './settings.ts';
 const log = getLogger('agent');
 /** Few enough that a small model still answers every one. */
 const BATCH = 20;
+/** The agent's own trouble: every further question would meet it too. */
+const PAUSES: readonly ErrorCode[] = ['E-AGT-001', 'E-AGT-002', 'E-AGT-003', 'E-AGT-006'];
 
 export interface InvestigateDeps extends DocumentDeps {
   readonly investigator: Investigator;
   readonly text: DocumentTextReader;
-}
-
-export interface Suggestion {
-  /** Counts from 1 within the document's suggestions. */
-  readonly no: number;
-  readonly change: Pick<ChangeItem, 'kind' | 'location' | 'cell' | 'container' | 'segments' | 'before' | 'after' | 'note'>;
-  /** The items' names the rules give now; empty: "AI-?". */
-  readonly rule: readonly string[];
-  readonly basis: ChangeBasis;
-  /** The agent's answer; empty: it does not know. */
-  readonly proposed: readonly string[];
-  readonly confidence: Confidence;
-  readonly why: string;
-  /** The answer says something else than a rule that had decided. */
-  readonly against: boolean;
-  /** Whether the export takes it. */
-  readonly used: boolean;
-}
-
-export interface InvestigatedDocument {
-  readonly documentId: string;
-  readonly name: string;
-  /** "stopped": the user stopped the run before the document's last answer. */
-  readonly state: 'done' | 'stopped' | 'failed';
-  readonly suggestions: readonly Suggestion[];
-  /** Answers that only confirm what a rule had decided: nothing to do, so not listed. */
-  readonly confirmed: number;
-  readonly error: ErrorView | null;
-  readonly notes: readonly string[];
-  readonly at: string;
-}
-
-/** A suggestion with what an export needs to apply it. */
-interface Kept extends Suggestion {
-  readonly changeId: string;
-  readonly items: readonly ItemRef[];
-}
-
-interface KeptDocument extends Omit<InvestigatedDocument, 'suggestions'> {
-  readonly suggestions: readonly Kept[];
-}
-
-// ------------------------------------------------------------------ the results in memory
-
-export class InvestigationBoard {
-  private readonly documents = new Map<string, KeptDocument>();
-
-  put(document: KeptDocument): void {
-    this.documents.set(document.documentId, document);
-  }
-
-  drop(documentId: string): void {
-    this.documents.delete(documentId);
-  }
-
-  clear(): void {
-    this.documents.clear();
-  }
-
-  view(): InvestigatedDocument[] {
-    return [...this.documents.values()].map((d) => ({ ...d, suggestions: d.suggestions.map(({ changeId: _id, items: _items, ...view }) => view) }));
-  }
-
-  /** Ticks or unticks suggestions; one without an answer stays out. */
-  use(documentId: string, numbers: readonly number[], used: boolean): void {
-    const document = this.documents.get(documentId);
-    if (!document) throw new AppError('E-APP-404', 'the document has no investigation');
-    const chosen = new Set(numbers);
-    this.put({ ...document, suggestions: document.suggestions.map((s) => (chosen.has(s.no) && s.items.length ? { ...s, used } : s)) });
-  }
-
-  /** The ticked suggestions by document and change, for the export. */
-  accepted(): Map<string, SuggestedItems> {
-    return new Map([...this.documents.values()].map((d) => [d.documentId, new Map(d.suggestions.filter((s) => s.used).map((s) => [s.changeId, s.items]))]));
-  }
 }
 
 // ------------------------------------------------------------------ one document
@@ -118,6 +50,8 @@ const RULE_WORDS: Record<ChangeBasis, string> = {
   only: '', chosen: ' (chosen by the user)', section: ' (by its section)', message: ' (by the commit message)', shared: ' (not told apart)', untied: '', other: '',
 };
 
+const plural = (n: number, word: string, many = `${word}s`): string => `${n} ${n === 1 ? word : many}`;
+
 const sameItems = (a: readonly ItemRef[], b: readonly ItemRef[]): boolean => a.length === b.length && a.every((x) => b.some((y) => itemId(x) === itemId(y)));
 
 class DocumentInvestigation {
@@ -125,41 +59,57 @@ class DocumentInvestigation {
   private readonly settings: Settings;
   private readonly index: ItemIndex;
   private readonly group: Group;
+  private readonly board: InvestigationBoard;
   private readonly signal: AbortSignal;
   private readonly work: DocumentExport;
-  readonly suggestions: Kept[] = [];
-  readonly notes: string[] = [];
-  confirmed = 0;
 
-  constructor(deps: InvestigateDeps, settings: Settings, index: ItemIndex, group: Group, signal: AbortSignal) {
+  constructor(deps: InvestigateDeps, settings: Settings, index: ItemIndex, group: Group, board: InvestigationBoard, signal: AbortSignal) {
     this.deps = deps;
     this.settings = settings;
     this.index = index;
     this.group = group;
+    this.board = board;
     this.signal = signal;
     this.work = new DocumentExport(deps, settings, group, index);
   }
 
-  /** Prepares every file the export would write, then asks; `step` is told the batches. */
-  async run(step: { batches(total: number): void; advance(): void }): Promise<void> {
+  private step(kind: Parameters<InvestigationBoard['step']>[0], text: string): void {
+    this.board.step(kind, text, this.group.id);
+  }
+
+  /** Prepares every file the export would write, then asks about what is not decided yet. */
+  async run(): Promise<void> {
     const scratch = await this.deps.artifacts.scratch();
     try {
+      this.board.update(this.group.id, { state: 'preparing' });
       const open: { readonly prepared: PreparedDocument; readonly asked: readonly PreparedChange[] }[] = [];
       for (const plan of await this.work.plans()) {
-        this.signal.throwIfAborted();
-        const prepared = await this.work.prepare(plan, scratch);
+        const prepared = await this.work.prepare(plan, scratch, (words) => {
+          this.signal.throwIfAborted();
+          this.step('work', words);
+        });
         // A drawing has nothing to read: it follows the texts in it (documentExport.ts).
-        const asked = prepared.changes.filter((c) => isOpen(c) && !isTextless(c.change) && c.candidates.length > 0);
-        if (asked.length) open.push({ prepared, asked });
+        open.push({ prepared, asked: prepared.changes.filter((c) => isOpen(c) && !isTextless(c.change) && c.candidates.length > 0) });
       }
-      step.batches(open.reduce((sum, o) => sum + Math.ceil(o.asked.length / BATCH), 0));
-      for (const { prepared, asked } of open) await this.ask(prepared, asked, step.advance);
+      this.signal.throwIfAborted();
+      const all = open.flatMap((o) => o.asked);
+      this.board.keepOnly(this.group.id, new Set(all.map((c) => c.id)));
+      const left = open.map((o) => ({ ...o, asked: o.asked.filter((c) => !this.board.isDecided(this.group.id, c.id)) })).filter((o) => o.asked.length);
+      const count = left.reduce((sum, o) => sum + o.asked.length, 0);
+      const batches = left.reduce((sum, o) => sum + Math.ceil(o.asked.length / BATCH), 0);
+      this.board.update(this.group.id, { state: 'asking', total: all.length });
+      this.step('work', !all.length ? 'Nothing to decide: the rules settle every change'
+        : `${plural(count, 'change')} to decide in ${plural(batches, 'batch', 'batches')}${count < all.length ? `; ${all.length - count} decided before` : ''}`);
+      let batch = 0;
+      for (const { prepared, asked } of left) {
+        await this.ask(prepared, asked, () => this.board.update(this.group.id, { batch: { no: ++batch, of: batches } }));
+      }
     } finally {
       await this.deps.artifacts.release(scratch);
     }
   }
 
-  private async ask(prepared: PreparedDocument, asked: readonly PreparedChange[], advance: () => void): Promise<void> {
+  private async ask(prepared: PreparedDocument, asked: readonly PreparedChange[], nextBatch: () => void): Promise<void> {
     const folder = await this.deps.artifacts.scratch();
     const sessions: string[] = [];
     try {
@@ -169,10 +119,13 @@ class DocumentInvestigation {
       const displayIds = await this.writeFiles(folder, prepared, all, nameOf, ruleOf);
       for (let at = 0; at < asked.length; at += BATCH) {
         this.signal.throwIfAborted();
+        nextBatch();
         const batch = asked.slice(at, at + BATCH).map((change): AskedChange => ({ change, candidates: change.candidates.map(nameOf), rule: ruleOf(change) }));
+        this.step('work', `Asking about ${plural(batch.length, 'change')}`);
         const answers = await this.answersFor(folder, questionText(fileNameOf(this.group.path), batch, displayIds), batch, sessions);
-        for (const { change } of batch) this.keep(change, answers.get(change.change.seq), nameOf);
-        advance();
+        for (const { change } of batch) this.decide(change, answers.get(change.change.seq), nameOf);
+        const found = [...answers.values()].filter((a) => a.items.length);
+        this.step('answer', `Answered ${answers.size} of ${batch.length}: ${found.filter((a) => a.confidence !== 'low').length} with an item, ${found.filter((a) => a.confidence === 'low').length} unsure, ${answers.size - found.length} not known`);
       }
     } finally {
       for (const session of sessions) await this.deps.investigator.forget(folder, session);
@@ -187,35 +140,46 @@ class DocumentInvestigation {
     let session: string | null = null;
     let next = prompt;
     for (const last of [false, true]) {
-      const reply = await this.deps.investigator.ask({ folder, instructions: AGENT_PROMPT, prompt: next, session, signal: this.signal });
+      const reply = await this.deps.investigator.ask({
+        folder, instructions: AGENT_PROMPT, prompt: next, session, signal: this.signal,
+        onEvent: (event) => this.step(event.kind, event.text),
+      });
+      this.board.addUsage(reply.usage);
       session = reply.session;
       if (session && !sessions.includes(session)) sessions.push(session);
       const read = readAgentAnswers(reply.text, questions);
       for (const answer of read.answers) answers.set(answer.change, answer);
       log.info('investigate.answers', 'The agent answered', { path: this.group.path, asked: questions.length, usable: answers.size, problems: read.problems, replyStart: read.answers.length ? null : reply.text.slice(0, 400) });
       if (answers.size === questions.length || !session || last) break;
+      this.step('problem', `${answers.size} of ${questions.length} answers were usable; asking once more`);
       next = correctionText(read.problems);
     }
     if (!answers.size) throw new AppError('E-AGT-004', `none of ${questions.length} changes was answered`);
     return answers;
   }
 
-  private keep(change: PreparedChange, answer: AgentAnswer | undefined, nameOf: (ref: ItemRef) => string): void {
+  private named(ref: ItemRef, nameOf: (ref: ItemRef) => string): NamedItem {
+    const item = this.index.item(ref);
+    return { label: nameOf(ref), itemKey: item ? `${item.docType}#${item.itemNo}` : null };
+  }
+
+  private decide(change: PreparedChange, answer: AgentAnswer | undefined, nameOf: (ref: ItemRef) => string): void {
     const items = change.candidates.filter((ref) => answer?.items.includes(nameOf(ref)));
     const ruled = change.basis === 'section' || change.basis === 'message';
     const rule = change.items ?? [];
     const merged = [...new Map([...change.chosen, ...items].map((ref) => [itemId(ref), ref])).values()];
     if (ruled && (!items.length || sameItems(merged, rule))) {
-      // Nothing new: the rule stands.
-      if (items.length) this.confirmed++;
+      this.board.decide(this.group.id, change.id, change.change.seq, { confirmed: items.length > 0 });
       return;
     }
     const { kind, location, cell, container, segments, before, after, note } = change.change;
-    this.suggestions.push({
-      no: this.suggestions.length + 1, changeId: change.id, items, change: { kind, location, cell, container, segments, before, after, note },
-      rule: rule.map(nameOf), basis: change.basis, proposed: items.map(nameOf),
-      confidence: answer?.confidence ?? 'low', why: answer ? answer.why : 'The agent did not answer for this change.',
-      against: ruled, used: items.length > 0 && !ruled && answer?.confidence !== 'low',
+    this.board.decide(this.group.id, change.id, change.change.seq, {
+      suggestion: {
+        items, change: { kind, location, cell, container, segments, before, after, note },
+        rule: rule.map((ref) => this.named(ref, nameOf)), basis: change.basis, proposed: items.map((ref) => this.named(ref, nameOf)),
+        confidence: answer?.confidence ?? 'low', why: answer ? answer.why : 'The agent did not answer for this change.',
+        against: ruled, used: items.length > 0 && !ruled && answer?.confidence !== 'low',
+      },
     });
   }
 
@@ -255,7 +219,7 @@ class DocumentInvestigation {
       } catch (error) {
         const app = asAppError(error);
         log.warn('investigate.pull_request', 'A pull request description could not be read; the agent goes without it', { pullRequest: pullRequest.number, detail: app.detail }, app.code);
-        this.notes.push(`The description of pull request #${pullRequest.number} could not be read (${app.code}).`);
+        this.step('problem', `The description of pull request #${pullRequest.number} could not be read (${app.code})`);
         out.push({ pullRequest, description: null });
       }
     }
@@ -265,44 +229,65 @@ class DocumentInvestigation {
 
 // ------------------------------------------------------------------ the use case
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** "new": the documents start over. "continue": only what is not decided yet is asked. */
+export type InvestigationMode = 'new' | 'continue';
 
-/** Returns words for the job's summary. Suggestions go to `board` as each document ends. */
-export const investigateChanges = (deps: InvestigateDeps, settings: Settings, ids: readonly string[], board: InvestigationBoard, ctx: JobContext, signal: AbortSignal): Promise<string> =>
-  log.span('investigate', { documents: ids.length }, async (sp) => {
-    const availability = await deps.investigator.availability();
-    if (!availability.available) throw new AppError('E-AGT-001', availability.reason);
+/** Returns the job's outcome; everything else is on the board as it happens. */
+export const investigateChanges = (deps: InvestigateDeps, settings: Settings, ids: readonly string[], mode: InvestigationMode, board: InvestigationBoard, ctx: JobContext, signal: AbortSignal): Promise<{ readonly summary: string; readonly paused: boolean }> =>
+  log.span('investigate', { documents: ids.length, mode }, async (sp) => {
     const groups = groupsOf(deps.store, withItems(deps.store)).filter((g) => ids.includes(g.id));
-    for (const group of groups) board.drop(group.id);
+    board.begin(groups.map((g) => ({ documentId: g.id, name: fileNameOf(g.path) })), mode === 'continue', currentRef());
+    const pause = (thrown: unknown): void => {
+      const app = asAppError(thrown);
+      log.warn('investigate.paused', 'The investigation paused; what is decided is kept', { detail: app.detail }, app.code);
+      board.step('problem', `Paused: ${app.spec.title}${app.detail ? ` (${app.detail})` : ''}`);
+      board.end('paused', app.view(currentRef()));
+    };
+    const availability = await deps.investigator.availability();
+    if (!availability.available) {
+      const error = new AppError('E-AGT-001', availability.reason);
+      pause(error);
+      throw error;
+    }
     const index = new ItemIndex(deps.store);
-    let suggestions = 0;
-    let done = 0;
-    for (const [n, group] of groups.entries()) {
-      if (signal.aborted) break;
+    ctx.step('Investigating', groups.length);
+    let paused = false;
+    for (const group of groups) {
+      if (signal.aborted) board.update(group.id, { state: 'stopped' });
+      if (signal.aborted || paused) continue;
       const name = fileNameOf(group.path);
-      const title = `Document ${n + 1} of ${groups.length}: ${name}`;
-      ctx.step(title);
-      const work = new DocumentInvestigation(deps, settings, index, group, signal);
-      let state: InvestigatedDocument['state'] = 'done';
-      let error: ErrorView | null = null;
       try {
-        await work.run({ batches: (total) => ctx.step(title, total), advance: () => ctx.advance(name) });
-        done++;
+        await new DocumentInvestigation(deps, settings, index, group, board, signal).run();
+        board.update(group.id, { state: 'done', batch: null });
+        board.step('answer', `${name} is done`, group.id);
       } catch (thrown) {
-        if (signal.aborted) state = 'stopped';
-        else {
-          state = 'failed';
-          error = asAppError(thrown).view(currentRef());
+        const error = asAppError(thrown);
+        if (signal.aborted) {
+          board.update(group.id, { state: 'stopped', batch: null });
+        } else if (PAUSES.includes(error.code)) {
+          paused = true;
+          board.update(group.id, { state: 'paused', batch: null });
+          pause(error);
+        } else {
+          board.update(group.id, { state: 'failed', batch: null, error: error.view(currentRef()) });
+          board.step('problem', `${name}: ${error.spec.title} (${error.code})`, group.id);
           ctx.fail(name, thrown);
         }
       }
-      suggestions += work.suggestions.length;
-      board.put({ documentId: group.id, name, state, suggestions: work.suggestions, confirmed: work.confirmed, error, notes: work.notes, at: deps.clock.nowIso() });
+      ctx.advance(name);
+      const seen = board.view().documents.find((d) => d.documentId === group.id);
       log.info('investigate.document', 'Document investigated', {
-        path: group.path, state, suggestions: work.suggestions.length, used: work.suggestions.filter((s) => s.used).length,
-        notKnown: work.suggestions.filter((s) => !s.items.length).length, against: work.suggestions.filter((s) => s.against).length, confirmed: work.confirmed,
+        path: group.path, state: seen?.state, total: seen?.total, decided: seen?.decided, suggestions: seen?.suggestions.length, used: seen?.suggestions.filter((s) => s.used).length,
+        notKnown: seen?.suggestions.filter((s) => !s.proposed.length).length, against: seen?.suggestions.filter((s) => s.against).length, confirmed: seen?.confirmed,
       });
     }
-    sp.note({ suggestions, done, stopped: signal.aborted, agent: availability.version });
-    return `${signal.aborted ? 'Stopped: ' : ''}${plural(suggestions, 'suggestion')} for ${plural(done, 'document')}`;
+    if (!paused) {
+      if (signal.aborted) board.step('work', 'You stopped it; what was decided is kept');
+      board.end(signal.aborted ? 'stopped' : 'done');
+    }
+    const { documents, usage } = board.view();
+    const mine = documents.filter((d) => ids.includes(d.documentId));
+    const suggestions = mine.reduce((sum, d) => sum + d.suggestions.length, 0);
+    sp.note({ suggestions, state: paused ? 'paused' : signal.aborted ? 'stopped' : 'done', agent: availability.version, ...usage });
+    return { paused, summary: `${paused ? 'Paused: ' : signal.aborted ? 'Stopped: ' : ''}${plural(suggestions, 'suggestion')}, ${mine.filter((d) => d.state === 'done').length} of ${plural(mine.length, 'document')} done` };
   });

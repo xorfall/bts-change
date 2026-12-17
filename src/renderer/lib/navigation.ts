@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export type Place = 'findings' | 'review' | 'diagnostics' | 'settings';
+export type Place = 'findings' | 'review' | 'investigation' | 'diagnostics' | 'settings';
 export type FindingTab = 'overview' | 'documents' | 'development' | 'activity';
 
 export interface Location {
@@ -25,13 +25,15 @@ export interface Location {
   readonly findingTab: FindingTab | null;
   /** "<docType>#<itemNo>" */
   readonly reviewItem: string | null;
+  /** The document the user picked on the investigation screen; null: the one being looked into. */
+  readonly investigationDocument: string | null;
   readonly diagnosticsQuery: string | null;
 }
 
 /** The app opens on the review items: the list of AIs is the primary view. */
-export const START: Location = { place: 'review', finding: null, findingTab: null, reviewItem: null, diagnosticsQuery: null };
+export const START: Location = { place: 'review', finding: null, findingTab: null, reviewItem: null, investigationDocument: null, diagnosticsQuery: null };
 
-const PLACE_WORDS: Record<Place, string> = { findings: 'Findings', review: 'Review items', diagnostics: 'Diagnostics', settings: 'Settings' };
+const PLACE_WORDS: Record<Place, string> = { findings: 'Findings', review: 'Review items', investigation: 'Investigation', diagnostics: 'Diagnostics', settings: 'Settings' };
 const HISTORY_LIMIT = 100;
 
 /** Words for the Back button: where it goes. */

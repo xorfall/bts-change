@@ -11,8 +11,8 @@
 | Finding › Activity | `screens/detail/ActivityTab.tsx` | Stream | What happened on the item, in order |
 | Review items (start) | `screens/ReviewScreen.tsx`, `AiFocus.tsx`, `ImportDialog.tsx` | AI list + reading column | For one review item: what was asked, and what changed in its section (matched by caption, section number or heading title, or said not found)? |
 | Finding › Find commits | `screens/detail/FindCommits.tsx` | Dialog, three ways | Which commits belong to a finding the tracker links none to: named in its activity, found on the code host, or pasted? |
-| Review items › Export | `screens/ExportDialog.tsx` | Dialog: choose, investigate, running, saved | Which documents go out with each change's item, and what could not be tied to one? |
-| Review items › Export › Review | `screens/SuggestionReview.tsx` | The same dialog's body: flat list under sticky sections | Which of the agent's suggestions does the export take, and why? |
+| Review items › Export | `screens/ExportDialog.tsx` | Dialog: choose, running, saved | Which documents go out with each change's item, and what could not be tied to one? |
+| Investigation | `screens/InvestigationScreen.tsx`, `SuggestionReview.tsx` | Documents + suggestions or live steps | Is the agent working, where does it stand, and which of its suggestions does the export take? |
 | Findings › Reset | `screens/ResetDialog.tsx` | Confirmation | What exactly goes, what stays? |
 | Diagnostics | `screens/DiagnosticsScreen.tsx` | Table explorer, photographable | What went wrong, where, when |
 | Settings | `screens/SettingsScreen.tsx` | Single-column form | How it connects and what it looks for |

@@ -106,11 +106,11 @@ and no date is written.
 
 ## Investigating before an export
 
-Optional, in the same dialog: **Investigate** lets a local agent (opencode, run without a window)
+Optional, in its own place: **Investigation** lets a local agent (opencode, run without a window)
 look into the changes the rules cannot settle: those that stay with several items, those marked
 `AI-?`, and those a section or a commit message decided among several items. It can be run as often as you
-like before exporting. Nothing it finds is stored: a new run replaces a document's suggestions,
-closing the app drops them.
+like before exporting. Nothing it finds is stored: starting over replaces a document's
+suggestions, closing the app drops them.
 
 - For each document it gets a folder of plain text files: the spreadsheet's items with comments
   and responses, the work items with description and comments, the commits, the pull requests
@@ -120,7 +120,15 @@ closing the app drops them.
   folders are denied, whatever opencode's own configuration allows.
 - It answers for 20 changes at a time. An answer that names an item outside the change's
   candidates is refused and asked for once more.
-- **Review ›** lists the suggestions with the agent's reason. The export takes the ticked ones.
+- While it runs, one line shows the newest step and how long ago it was; **Steps** lists them all:
+  commits compared, files read, the model's thoughts in short, answers, refusals. More detail of
+  the same run is behind its ref in Diagnostics.
+- When the model's provider refuses for its quota or rate limit, opencode tries again a few times
+  by itself. After that, or when the provider asks for a wait longer than 90 seconds, the run
+  **pauses** and keeps every decision. **Continue** asks only about what is left; the model or its
+  key can be changed first. The same after Stop, a timeout or a failure.
+- An item's number opens it in Review items; Back returns to the same spot.
+- **Suggestions** lists them with the agent's reason. The export takes the ticked ones.
   At first those are ticked that fill what the rules left open; an answer against a rule, and an
   unsure one, wait for you. Your own choices on the review item screen are never replaced.
 - Drawings are seen only through the texts in them; a drawing follows its texts.

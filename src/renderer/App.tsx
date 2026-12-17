@@ -1,5 +1,5 @@
 /**
- * The shell: one left rail (Findings, Review items, Diagnostics, Settings), a top bar with Back
+ * The shell: one left rail (Review items, Findings, Investigation, Diagnostics, Settings), a top bar with Back
  * and the job pill.
  *
  * Every place stays mounted and is only hidden when another is shown, so its filters, scroll
@@ -15,9 +15,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { JobPill } from './components/JobPill.tsx';
 import { Mark } from './components/Mark.tsx';
 import { useCall, useJobs } from './lib/api.ts';
+import { useInvestigation } from './lib/investigation.ts';
 import { describe, useNavigator, type Place } from './lib/navigation.ts';
 import { DiagnosticsScreen } from './screens/DiagnosticsScreen.tsx';
 import { FindingsScreen } from './screens/FindingsScreen.tsx';
+import { InvestigationScreen } from './screens/InvestigationScreen.tsx';
 import { ReviewScreen } from './screens/ReviewScreen.tsx';
 import { SettingsScreen } from './screens/SettingsScreen.tsx';
 
@@ -27,6 +29,12 @@ const ICONS: Record<Place, ReactElement> = {
     <>
       <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
       <path d="M2.5 6.5h11M6.5 6.5v7" stroke="currentColor" strokeWidth="1.4" />
+    </>
+  ),
+  investigation: (
+    <>
+      <circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="m10.3 10.3 3.2 3.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </>
   ),
   diagnostics: <path d="M2 9h3l2-5 2 8 2-5h3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />,
@@ -41,6 +49,7 @@ const ICONS: Record<Place, ReactElement> = {
 const PLACES: readonly { key: Place; label: string }[] = [
   { key: 'review', label: 'Review items' },
   { key: 'findings', label: 'Findings' },
+  { key: 'investigation', label: 'Investigation' },
   { key: 'diagnostics', label: 'Diagnostics' },
   { key: 'settings', label: 'Settings' },
 ];
@@ -52,6 +61,7 @@ export const App = () => {
   const [localRevision, setLocalRevision] = useState(0);
   const revision = localRevision * 100_000 + (jobs.last?.id ?? 0);
   const changed = useCallback(() => setLocalRevision((r) => r + 1), []);
+  const investigation = useInvestigation(jobs, revision);
   const settings = useCall('settings', [], [location.place, localRevision]);
   const [compact, setCompact] = useState(window.innerWidth < 1200);
   useEffect(() => {
@@ -81,6 +91,8 @@ export const App = () => {
           <button key={p.key} type="button" className="rail-item" aria-current={location.place === p.key ? 'page' : undefined} onClick={() => nav.push({ place: p.key })} title={p.label}>
             <svg className="rail-icon" viewBox="0 0 16 16" aria-hidden="true">{ICONS[p.key]}</svg>
             <span className="rail-label">{p.label}</span>
+            {p.key === 'investigation' && investigation.view?.state === 'running' ? <span className="rail-badge"><Mark kind="running" title="Running" /></span> : null}
+            {p.key === 'investigation' && investigation.view?.state === 'paused' ? <span className="rail-badge"><Mark kind="warn" title="Paused: it can go on" /></span> : null}
             {p.key === 'settings' && missing ? <span className="rail-badge"><Mark kind="warn" title={`${missing} settings missing`} /></span> : null}
             {p.key === 'diagnostics' && failedJobs ? <span className="rail-badge"><Mark kind="failed" title={`${failedJobs} failed jobs this session`} /></span> : null}
           </button>
@@ -90,7 +102,10 @@ export const App = () => {
         <FindingsScreen nav={nav} jobs={jobs} revision={revision} onChanged={changed} missingSettings={settings.data?.missing ?? []} onOpenSettings={() => nav.push({ place: 'settings' })} onShowRef={showRef} />
       </div>
       <div className="main" hidden={location.place !== 'review'}>
-        <ReviewScreen nav={nav} jobs={jobs} revision={revision} onChanged={changed} onOpenFinding={openFinding} onShowRef={showRef} />
+        <ReviewScreen nav={nav} jobs={jobs} revision={revision} investigation={investigation.view} onChanged={changed} onOpenFinding={openFinding} onShowRef={showRef} />
+      </div>
+      <div className="main" hidden={location.place !== 'investigation'}>
+        <InvestigationScreen nav={nav} jobs={jobs} revision={revision} visible={location.place === 'investigation'} investigation={investigation} onShowRef={showRef} />
       </div>
       <div className="main" hidden={location.place !== 'diagnostics'}>
         <DiagnosticsScreen initialQuery={location.diagnosticsQuery} visible={location.place === 'diagnostics'} jobs={jobs} />

@@ -395,11 +395,12 @@ export class DocumentExport {
 
   /** Compares the plan's versions and decides whose change each one is. Temporary files go into
    * `scratch`, which the caller releases when it is done with the result. */
-  async prepare(plan: Plan, scratch: string): Promise<PreparedDocument> {
+  async prepare(plan: Plan, scratch: string, onStep: (words: string) => void = () => undefined): Promise<PreparedDocument> {
     // 1. The whole comparison (its file is named by the plan: one scratch folder may hold several).
     const only = plan.sources.length === 1 ? plan.sources[0]!.record : null;
     let redlinePath: string;
     let changes: readonly ChangeItem[];
+    onStep('Comparing the first and the last version');
     const notes: string[] = [];
     if (only?.redline) {
       redlinePath = this.deps.artifacts.pathOf(only.redline);
@@ -425,7 +426,9 @@ export class DocumentExport {
       for (const s of plan.sources) if (!s.record.linkedCommits.length) steps.push({ commit: `${RANGE}${s.finding.key}`, findings: [s.finding.key], items: s.record.items });
       const others = plan.others.slice(0, MAX_OTHER_COMMITS);
       if (others.length < plan.others.length) notes.push(`${plan.others.length - others.length} more commits by other work were not looked into.`);
-      for (const id of [...linked, ...others]) {
+      const all = [...linked, ...others];
+      for (const [n, id] of all.entries()) {
+        onStep(`Comparing commit ${n + 1} of ${all.length}`);
         try {
           const step = await this.step(scratch, id, engine);
           if (step) steps.push(step);

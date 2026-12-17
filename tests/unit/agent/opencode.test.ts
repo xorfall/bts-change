@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { InvestigatorEvent } from '../../../src/core/application/ports.ts';
 import { defaultSettings, settingsSchema } from '../../../src/core/application/settings.ts';
-import { findProgram, launchOf, opencodeConfig, OpencodeInvestigator, readEvents } from '../../../src/core/infrastructure/agent/opencode.ts';
+import { EventReader, findProgram, launchOf, opencodeConfig, OpencodeInvestigator } from '../../../src/core/infrastructure/agent/opencode.ts';
 
 const FAKE = fileURLToPath(new URL('../../../tools/fake-agent/opencode.mjs', import.meta.url));
 const onWindows = process.platform === 'win32';
@@ -14,11 +15,13 @@ let dir: string;
 let logFile: string;
 
 const agent = (extra: object = {}): OpencodeInvestigator => new OpencodeInvestigator({ ...defaultSettings().investigation, program: FAKE, ...extra });
+let events: InvestigatorEvent[] = [];
 const ask = (a: OpencodeInvestigator, signal = new AbortController().signal, session: string | null = null) =>
-  a.ask({ folder: dir, instructions: 'Orders', prompt: '## Change 3\nCandidates: AI-1, AI-2\n', session, signal });
+  a.ask({ folder: dir, instructions: 'Orders', prompt: '## Change 3\nCandidates: AI-1, AI-2\n', session, signal, onEvent: (e) => events.push(e) });
 const starts = (): { args: string[]; cwd: string; pwd: string; config: string | null; prompt?: string }[] => readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as never);
 
 beforeEach(() => {
+  events = [];
   dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'bts-agent-')));
   logFile = path.join(os.tmpdir(), `${path.basename(dir)}.log`);
   vi.stubEnv('FAKE_AGENT_LOG', logFile);
@@ -35,11 +38,15 @@ describe.skipIf(onWindows)('OpencodeInvestigator', () => {
     const reply = await ask(agent({ model: 'local/deep-model' }));
     // Assert
     const [start] = starts();
-    expect(start?.args).toEqual(['run', '--format', 'json', '--agent', 'change-investigator', '--title', 'change-investigation', '--model', 'local/deep-model']);
+    expect(start?.args).toEqual(['run', '--format', 'json', '--thinking', '--agent', 'change-investigator', '--title', 'change-investigation', '--model', 'local/deep-model']);
     expect([start?.cwd, start?.pwd]).toEqual([dir, dir]);
     expect(start?.prompt).toContain('## Change 3');
     expect(reply.session).toBe('ses_demo');
     expect(reply.text).toContain('"answers"');
+    expect(reply.usage).toEqual({ modelCalls: 1, tokens: 5000 });
+    expect(events.map((e) => [e.kind, e.text])).toEqual([
+      ['model', 'Waiting for the model (demo-model)'], ['thought', 'The comments speak of inputs and outputs; the commit names one of them.'], ['tool', 'Read items.md'],
+    ]);
   });
 
   it('should report its version, or why it cannot be used', async () => {
@@ -50,6 +57,18 @@ describe.skipIf(onWindows)('OpencodeInvestigator', () => {
   it('should fail with the agent\'s own words when the model fails', async () => {
     vi.stubEnv('FAKE_AGENT_MODE', 'error');
     await expect(ask(agent())).rejects.toMatchObject({ code: 'E-AGT-002', detail: 'The model refused the key' });
+  });
+
+  it('should tell a quota refusal apart and show each refusal as it happens', async () => {
+    vi.stubEnv('FAKE_AGENT_MODE', 'quota');
+    await expect(ask(agent())).rejects.toMatchObject({ code: 'E-AGT-006', detail: 'You exceeded your current quota' });
+    expect(events.filter((e) => e.kind === 'refused')).toHaveLength(2);
+    expect(events[1]?.text).toContain('You exceeded your current quota (429)');
+  });
+
+  it('should not wait in silence when the provider asks for a long wait', async () => {
+    vi.stubEnv('FAKE_AGENT_MODE', 'quota-wait');
+    await expect(ask(new OpencodeInvestigator({ ...defaultSettings().investigation, program: FAKE }, 300))).rejects.toMatchObject({ code: 'E-AGT-006' });
   });
 
   it('should end the process when it is stopped or takes too long', async () => {
@@ -111,9 +130,26 @@ describe('finding and starting the program', () => {
   });
 });
 
-describe('readEvents', () => {
+describe('EventReader', () => {
   it('should read texts, tools and errors and skip other lines', () => {
-    const events = readEvents(['! agent "x" not found', '{broken', '{"type":"text","sessionID":"ses_1","part":{"text":"A"}}', '{"type":"tool_use","sessionID":"ses_1","part":{"tool":"bash","state":{"status":"error"}}}', '{"type":"error","sessionID":"ses_1","error":{"name":"X"}}'].join('\r\n'));
-    expect(events).toEqual({ text: 'A', session: 'ses_1', errors: ['X'], tools: { 'bash (refused or failed)': 1 }, steps: 0 });
+    // Arrange
+    const seen: string[] = [];
+    const reader = new EventReader((e) => seen.push(`${e.kind}: ${e.text}`));
+    // Act
+    for (const line of ['! agent "x" not found', '{broken', '{"type":"text","sessionID":"ses_1","part":{"text":"A"}}', '{"type":"tool_use","sessionID":"ses_1","part":{"tool":"bash","state":{"status":"error"}}}',
+      '{"type":"tool_use","part":{"tool":"read","state":{"status":"completed","input":{"filePath":"C:\\\\data\\\\scratch\\\\x\\\\document.md","offset":2001}}}}', '{"type":"error","sessionID":"ses_1","error":{"name":"X"}}']) reader.output(line);
+    // Assert
+    expect([reader.texts, reader.session, reader.errors, reader.quota]).toEqual([['A'], 'ses_1', ['X'], false]);
+    expect(seen).toEqual(['tool: Tried the tool "bash": refused or failed', 'tool: Read document.md from line 2001']);
+  });
+
+  it('should tell quota from another refusal in the log', () => {
+    const reader = new EventReader();
+    const line = (error: string): string => `timestamp=x level=ERROR run=1 message="stream error" providerID=p modelID=m small=false error.error=${error}`;
+    expect(reader.logged(line('"AI_APICallError: Rate limit reached for requests"'))).toBe('quota');
+    expect(reader.logged(line('"AI_APICallError: Insufficient Balance"'))).toBe('quota');
+    expect(reader.logged(line('"AI_APICallError: Service Unavailable"'))).toBeNull();
+    expect(reader.logged('timestamp=x level=INFO message=stream modelID=m small=true')).toBeNull();
+    expect(reader.logged('timestamp=x level=INFO message=stream modelID=m small=false')).toBe('asking');
   });
 });

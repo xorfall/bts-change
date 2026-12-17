@@ -11,7 +11,8 @@ import type { ArtifactRef, ArtifactStore, Clock, CodeHost, ChangeActivityWriter,
 import type { CandidateReason } from '../domain/commitCandidates.ts';
 import type { RepoRef } from '../domain/models.ts';
 import { linkCommit, lookInActivity, readPastedLinks, searchCodeHost, unlinkCommits, type CandidateResult, type CandidateSearch, type CommitId, type LinkDeps, type NamedResult, type UnlinkResult } from './commitLinks.ts';
-import { InvestigationBoard, investigateChanges, type InvestigatedDocument } from './investigateChanges.ts';
+import { investigateChanges, type InvestigationMode } from './investigateChanges.ts';
+import { InvestigationBoard, type InvestigationView } from './investigationBoard.ts';
 import { exportActivity, exportList, type ExportList, type ExportResult } from './exportActivity.ts';
 import { importReview, previewReviewImport, type ReviewImportOptions, type ReviewImportPreview } from './reviewImport.ts';
 import { reviewList, type ReviewList } from './reviewList.ts';
@@ -111,12 +112,6 @@ export interface ResetResult {
   readonly filesLeft: number;
 }
 
-export interface InvestigationView {
-  readonly documents: readonly InvestigatedDocument[];
-  /** The running investigation's job; null when none runs. */
-  readonly jobId: number | null;
-}
-
 const STAGED_FILE_MS = 30 * 60_000;
 
 export class CoreService {
@@ -127,7 +122,7 @@ export class CoreService {
   private readonly exports = new Map<number, ExportResult>();
   /** The agent's suggestions, never stored: the app forgets them when it closes. */
   private readonly investigation = new InvestigationBoard();
-  private investigating: { readonly jobId: number; readonly controller: AbortController } | null = null;
+  private investigating: AbortController | null = null;
 
   constructor(deps: CoreDeps) {
     this.deps = deps;
@@ -331,32 +326,37 @@ export class CoreService {
   }
 
   /** Asks the local agent whose the changes are that the rules leave open. Can be run again and
-   * again: a document's new suggestions replace its old ones. */
-  startInvestigation(ids: readonly string[]): JobView {
+   * again: "new" replaces a document's suggestions, "continue" asks only what is left. */
+  startInvestigation(ids: readonly string[], mode: InvestigationMode): JobView {
     const controller = new AbortController();
     const job = this.jobs.start('investigate', `Investigate ${plural(ids.length, 'document')}`, async (ctx) => {
+      this.investigation.onChange = (words) => { if (words) ctx.note(words); };
       try {
         const settings = await this.deps.settings.load();
         const codeHost = await this.deps.adapters.codeHost(settings, this.deps.secrets);
         const deps = { ...this.documentDeps(codeHost), investigator: this.deps.investigator(settings), text: this.deps.documentText };
-        return await investigateChanges(deps, settings, ids, this.investigation, ctx, controller.signal);
+        return await investigateChanges(deps, settings, ids, mode, this.investigation, ctx, controller.signal);
+      } catch (error) {
+        // Before or outside a document (a setting, the code host's address): say so where the run is shown.
+        if (this.investigation.view().state === 'running') this.investigation.end('paused', asAppError(error).view(null));
+        throw error;
       } finally {
         this.investigating = null;
       }
     });
-    this.investigating = { jobId: job.id, controller };
+    this.investigating = controller;
     return job;
   }
 
   /** Ends the running investigation; what it found until now stays. */
   stopInvestigation(): void {
     if (!this.investigating) return;
-    log.info('investigate.stop', 'The user stopped the investigation', { job: this.investigating.jobId });
-    this.investigating.controller.abort();
+    log.info('investigate.stop', 'The user stopped the investigation');
+    this.investigating.abort();
   }
 
   investigationView(): InvestigationView {
-    return { documents: this.investigation.view(), jobId: this.investigating?.jobId ?? null };
+    return this.investigation.view();
   }
 
   useSuggestions(documentId: string, numbers: readonly number[], used: boolean): InvestigationView {

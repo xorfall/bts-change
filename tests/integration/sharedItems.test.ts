@@ -24,7 +24,7 @@ const XYZ = 'docs/XYZ.docx';
 const AT = '2026-12-17T10:00:00.000Z';
 const repo: RepoRef = { projectKey: 'DOC', slug: 'documents', name: 'documents', url: '' };
 const settings: Settings = { ...defaultSettings(), titlePattern: { ...defaultSettings().titlePattern, prefix: 'Sample Review', docTypes: ['ABC', 'XYZ'] }, compare: { ...defaultSettings().compare, engine: 'openxml' } };
-const ctx = { step: () => undefined, advance: () => undefined, fail: () => undefined };
+const ctx = { step: () => undefined, advance: () => undefined, fail: () => undefined, note: () => undefined };
 
 /** c1: AI-63 alone. c2: AI-63 and AI-68 in the same document. c3: the same two in another one. */
 const TEXTS: Record<string, { parent: string | null; files: string[]; abc: [string, string, string]; xyz: string }> = {

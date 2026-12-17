@@ -9,7 +9,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildDocumentChanges } from '../../src/core/application/buildDocumentChanges.ts';
 import { exportActivity, exportList, type ExportDeps } from '../../src/core/application/exportActivity.ts';
-import { InvestigationBoard, investigateChanges } from '../../src/core/application/investigateChanges.ts';
+import { investigateChanges, type InvestigationMode } from '../../src/core/application/investigateChanges.ts';
+import { InvestigationBoard } from '../../src/core/application/investigationBoard.ts';
 import type { CodeHost, Investigator } from '../../src/core/application/ports.ts';
 import { defaultSettings, type Settings } from '../../src/core/application/settings.ts';
 import type { Commit, RepoRef } from '../../src/core/domain/models.ts';
@@ -67,7 +68,7 @@ class ScriptedAgent implements Investigator {
     if (signal.aborted) throw new AppError('E-AGT-005');
     const reply = this.replies.shift() ?? '';
     if (reply instanceof Error) throw reply;
-    return { text: reply, session: 'ses_1' };
+    return { text: reply, session: 'ses_1', usage: { modelCalls: 1, tokens: 100 } };
   }
 
   async forget(_folder: string, session: string) {
@@ -82,10 +83,10 @@ let store: SqliteFindingStore;
 let deps: ExportDeps;
 let board: InvestigationBoard;
 let failures: string[];
-const ctx = { step: () => undefined, advance: () => undefined, fail: (key: string) => { failures.push(key); } };
+const ctx = { step: () => undefined, advance: () => undefined, fail: (key: string) => { failures.push(key); }, note: () => undefined };
 
-const investigate = (agent: Investigator, signal = new AbortController().signal) =>
-  investigateChanges({ ...deps, investigator: agent, text: new DocxTextReader() }, settings, exportList(store).documents.map((d) => d.id), board, ctx, signal);
+const investigate = (agent: Investigator, signal = new AbortController().signal, mode: InvestigationMode = 'new') =>
+  investigateChanges({ ...deps, investigator: agent, text: new DocxTextReader() }, settings, exportList(store).documents.map((d) => d.id), mode, board, ctx, signal);
 const exported = async () => {
   const result = await exportActivity(deps, settings, exportList(store).documents.map((d) => d.id), dir, ctx, board.accepted());
   const file = result.files[0]!;
@@ -134,8 +135,11 @@ describe('investigateChanges', () => {
     expect(before.authors).toEqual(['AI-12', 'AI-12, AI-20', 'AI-12, AI-20']);
     expect(after.authors).toEqual(['AI-12', 'AI-12, AI-20', 'AI-20']);
     expect(after.file.suggested).toBe(1);
-    expect(summary).toBe('2 suggestions for 1 document');
-    expect(board.view()[0]).toMatchObject({ state: 'done', confirmed: 1, suggestions: [{ rule: ['AI-12', 'AI-20'], proposed: [], used: false }, { proposed: ['AI-20'], used: true, against: false }] });
+    expect(summary.summary).toBe('2 suggestions, 1 of 1 document done');
+    expect(board.view()).toMatchObject({ state: 'done', usage: { modelCalls: 1, tokens: 100 } });
+    expect(board.view().documents[0]).toMatchObject({ state: 'done', total: 3, decided: 3, confirmed: 1, suggestions: [
+      { rule: [{ label: 'AI-12', itemKey: 'ABC#12' }, { label: 'AI-20', itemKey: 'ABC#20' }], proposed: [], used: false }, { proposed: [{ label: 'AI-20' }], used: true, against: false },
+    ] });
   });
 
   it('should give the agent the comments, commits, pull requests and the document, and leave nothing behind', async () => {
@@ -157,7 +161,7 @@ describe('investigateChanges', () => {
   it('should leave an answer against a rule, or an unsure one, for the user to tick', async () => {
     // Arrange
     await investigate(new ScriptedAgent(answers([1, ['AI-20']], [2, ['AI-12'], 'low'], [3, ['AI-20']])));
-    const { documentId, suggestions } = board.view()[0]!;
+    const { documentId, suggestions } = board.view().documents[0]!;
     // Act
     const first = await exported();
     board.use(documentId, suggestions.map((s) => s.no), true);
@@ -174,7 +178,7 @@ describe('investigateChanges', () => {
     // Act
     await investigate(new ScriptedAgent(answers([1, ['AI-12']], [2, ['AI-20']], [3, []])));
     // Assert
-    expect(board.view()).toHaveLength(1);
+    expect(board.view().documents).toHaveLength(1);
     expect((await exported()).authors).toEqual(['AI-12', 'AI-20', 'AI-12, AI-20']);
   });
 
@@ -184,12 +188,12 @@ describe('investigateChanges', () => {
     const never = new ScriptedAgent('AI-12, I think', 'still');
     // Act
     await investigate(second);
-    const found = board.view()[0];
+    const found = board.view().documents[0];
     await investigate(never);
     // Assert
     expect(second.prompts[1]).toContain('could not be used');
     expect(found?.state).toBe('done');
-    expect(board.view()[0]).toMatchObject({ state: 'failed', error: { code: 'E-AGT-004' }, suggestions: [] });
+    expect(board.view().documents[0]).toMatchObject({ state: 'failed', error: { code: 'E-AGT-004' }, suggestions: [] });
     expect(failures).toEqual(['ABC.docx']);
   });
 
@@ -216,8 +220,32 @@ describe('investigateChanges', () => {
     // Act
     const summary = await investigate(agent, controller.signal);
     // Assert
-    expect(summary).toBe('Stopped: 0 suggestions for 0 documents');
-    expect(board.view()[0]).toMatchObject({ state: 'stopped', error: null });
+    expect(summary.summary).toBe('Stopped: 0 suggestions, 0 of 1 document done');
+    expect(board.view()).toMatchObject({ state: 'stopped', reason: null, documents: [{ state: 'stopped', error: null }] });
     expect(failures).toEqual([]);
+  });
+
+  it('should pause at a quota refusal, keep what is decided and ask only the rest when it continues', async () => {
+    // Arrange: 25 paragraphs changed, so two batches; the second one is refused.
+    const body = (word: string) => Array.from({ length: 25 }, (_, i) => `Paragraph ${i + 1} is ${word}.`);
+    const fileAt = async (_r: RepoRef, _p: string, id: string) => buildDocx({ body: body(id === 'c1' ? 'new' : 'old') });
+    deps = { ...deps, codeHost: { ...codeHost, fileAt } as CodeHost };
+    await buildDocumentChanges(deps, settings, 'DEMO-1');
+    const reply = (from: number, to: number): string => answers(...Array.from({ length: to - from + 1 }, (_, i): [number, string[]] => [from + i, ['AI-20']]));
+    const agent = new ScriptedAgent(reply(1, 20), new AppError('E-AGT-006', 'quota'), reply(21, 25));
+    // Act
+    const first = await investigate(agent);
+    const paused = board.view();
+    const second = await investigate(agent, undefined, 'continue');
+    const after = board.view();
+    // Assert
+    expect(first).toEqual({ paused: true, summary: 'Paused: 20 suggestions, 0 of 1 document done' });
+    expect(paused).toMatchObject({ state: 'paused', reason: { code: 'E-AGT-006' }, documents: [{ state: 'paused', total: 25, decided: 20 }] });
+    expect(failures).toEqual([]);
+    expect(second.summary).toBe('25 suggestions, 1 of 1 document done');
+    expect(agent.prompts).toHaveLength(3);
+    expect(agent.prompts[2]).toContain('Decide for these 5 changes');
+    expect(after).toMatchObject({ state: 'done', reason: null, documents: [{ state: 'done', total: 25, decided: 25 }] });
+    expect(after.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['25 changes to decide in 2 batches', '5 changes to decide in 1 batch; 20 decided before']));
   });
 });

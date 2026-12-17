@@ -7,10 +7,17 @@
  *     - works in $PWD when set, else in the process's folder: both are set here;
  *     - prints one JSON object per line: {"type", "timestamp", "sessionID", ...} with type
  *       text {part:{text}}, tool_use {part:{tool, state:{status}}}, step_start, step_finish,
- *       error {error:{name, data:{message}}};
+ *       reasoning {part:{text}} (with --thinking), error {error:{name, data:{message, statusCode}}};
  *     - refuses by itself whatever would ask the user; exit code 1 after an error;
  *     - an agent name it does not know falls back SILENTLY to its default agent, which may run
  *       commands and edit files.
+ *     - when the provider refuses (quota, rate limit, 5xx) it tries again by itself, up to five
+ *       times, waiting 2 to 30 s, or as long as the provider's "retry-after" says, even hours,
+ *       and NOTHING of it is in the JSON lines (session/retry.ts). Its log says it: with
+ *       OPENCODE_PRINT_LOGS=1 standard error holds a line `message=stream` when a request to the
+ *       model begins and `message="stream error" ... error...=` when one fails. These lines give
+ *       the user the "it is working" and the "refused" steps, and a long silence after a quota
+ *       refusal ends the question (E-AGT-006) instead of waiting hours without a word.
  *   opencode session delete <id>, opencode --version
  *
  * What the agent may do is therefore given twice, through OPENCODE_CONFIG_CONTENT (merged last
@@ -26,7 +33,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
-import type { EngineAvailability, Investigator, InvestigatorReply } from '../../application/ports.ts';
+import { StringDecoder } from 'node:string_decoder';
+import type { EngineAvailability, Investigator, InvestigatorEvent, InvestigatorReply, InvestigatorUsage } from '../../application/ports.ts';
 import type { Settings } from '../../application/settings.ts';
 import { AppError } from '../../errors.ts';
 import { getLogger } from '../../observability/log.ts';
@@ -36,6 +44,10 @@ const log = getLogger('agent');
 const AGENT = 'change-investigator';
 const SHORT_COMMAND_MS = 60_000;
 const EXCERPT_CHARS = 600;
+const STEP_CHARS = 300;
+/** opencode's own waits are at most 30 s unless the provider asks for a longer one. */
+const QUOTA_SILENCE_MS = 90_000;
+const QUOTA = /\b(402|429)\b|quota|rate.?limit|too many requests|usage.?limit|limit (reached|exceeded)|resource.?exhausted|insufficient.{0,20}(balance|credit|fund)|credit balance/i;
 /** Model calls in one batch; after that opencode asks the model to answer with what it has. */
 const MAX_STEPS = 60;
 const WINDOWS_EXTENSIONS = ['.exe', '.cmd', '.bat'] as const;
@@ -115,61 +127,129 @@ interface RunResult {
 }
 
 const excerpt = (text: string): string => {
-  // Without terminal colours.
-  const clean = text.replace(/\u001b\[[0-9;]*m/g, '').trim();
+  // Without terminal colours and without its running log.
+  const clean = text.replace(/\u001b\[[0-9;]*m/g, '').split('\n').filter((line) => !/^timestamp=\S+ level=(INFO|DEBUG|WARN)/i.test(line)).join('\n').trim();
   return clean.length > EXCERPT_CHARS ? `…${clean.slice(-EXCERPT_CHARS)}` : clean;
 };
 
 // ------------------------------------------------------------------ its events
 
-interface Events {
-  readonly text: string;
-  readonly session: string | null;
-  readonly errors: readonly string[];
-  readonly tools: Readonly<Record<string, number>>;
-  readonly steps: number;
-}
-
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {});
+const oneLine = (text: string, max = STEP_CHARS): string => {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+};
+const numberOf = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 
-/** Reads the JSON lines; other lines (warnings) are skipped. */
-export const readEvents = (stdout: string): Events => {
-  const texts: string[] = [];
-  const errors: string[] = [];
-  const tools: Record<string, number> = {};
-  let session: string | null = null;
-  let steps = 0;
-  for (const line of stdout.split('\n')) {
-    if (!line.trimStart().startsWith('{')) continue;
+export const isQuota = (text: string): boolean => QUOTA.test(text);
+
+/** What a tool did, in words. Paths are cut to the file's name: the folder is ours. */
+const toolWords = (part: Record<string, unknown>): string => {
+  const tool = String(part.tool);
+  const state = record(part.state);
+  const input = record(state.input);
+  const file = typeof input.filePath === 'string' ? input.filePath.split(/[\\/]/).pop() : null;
+  const words = tool === 'read' ? `Read ${file ?? 'a file'}${numberOf(input.offset) > 1 ? ` from line ${numberOf(input.offset)}` : ''}`
+    : tool === 'grep' ? `Searched for "${oneLine(String(input.pattern ?? ''), 80)}"`
+      : tool === 'glob' || tool === 'list' ? 'Listed the files' : `Tried the tool "${tool}"`;
+  return state.status === 'error' ? `${words}: refused or failed` : words;
+};
+
+/** Collects opencode's output as it comes and tells each sign of life. */
+export class EventReader {
+  readonly texts: string[] = [];
+  readonly errors: string[] = [];
+  readonly tools: Record<string, number> = {};
+  session: string | null = null;
+  quota = false;
+  private steps = 0;
+  private tokens: number | null = null;
+  private readonly onEvent: (event: InvestigatorEvent) => void;
+
+  constructor(onEvent: (event: InvestigatorEvent) => void = () => undefined) {
+    this.onEvent = onEvent;
+  }
+
+  get usage(): InvestigatorUsage {
+    return { modelCalls: this.steps, tokens: this.tokens };
+  }
+
+  /** One line of standard output; lines that are no event are skipped. */
+  output(line: string): void {
+    if (!line.trimStart().startsWith('{')) return;
     let event: Record<string, unknown>;
     try {
       event = record(JSON.parse(line));
     } catch {
-      continue; // A line of its own words that only looks like an event.
+      return; // A line of its own words that only looks like an event.
     }
-    if (typeof event.sessionID === 'string') session = event.sessionID;
+    if (typeof event.sessionID === 'string') this.session = event.sessionID;
     const part = record(event.part);
-    if (event.type === 'text' && typeof part.text === 'string') texts.push(part.text);
-    else if (event.type === 'step_finish') steps++;
-    else if (event.type === 'tool_use') {
+    if (event.type === 'text' && typeof part.text === 'string') this.texts.push(part.text);
+    else if (event.type === 'reasoning' && typeof part.text === 'string' && part.text.trim()) this.onEvent({ kind: 'thought', text: oneLine(part.text) });
+    else if (event.type === 'step_finish') {
+      this.steps++;
+      const tokens = record(part.tokens);
+      const cache = record(tokens.cache);
+      const sum = [tokens.input, tokens.output, tokens.reasoning, cache.read, cache.write].reduce((a: number, b) => a + numberOf(b), 0);
+      if (sum) this.tokens = (this.tokens ?? 0) + sum;
+    } else if (event.type === 'tool_use') {
       const name = `${String(part.tool)}${record(part.state).status === 'error' ? ' (refused or failed)' : ''}`;
-      tools[name] = (tools[name] ?? 0) + 1;
+      this.tools[name] = (this.tools[name] ?? 0) + 1;
+      this.onEvent({ kind: 'tool', text: toolWords(part) });
     } else if (event.type === 'error') {
       const error = record(event.error);
-      const message = record(error.data).message;
-      errors.push(typeof message === 'string' ? message : String(error.name ?? 'unknown error'));
+      const data = record(error.data);
+      const message = typeof data.message === 'string' ? data.message : String(error.name ?? 'unknown error');
+      this.errors.push(message);
+      this.quota = [402, 429].includes(numberOf(data.statusCode)) || isQuota(message);
     }
   }
-  return { text: texts.join('\n'), session, errors, tools, steps };
+
+  /** One line of opencode's log on standard error. Returns what it means for waiting:
+   * "asking" a request to the model began, "quota" one was refused for its quota. */
+  logged(line: string): 'asking' | 'quota' | null {
+    if (/\bsmall=true\b/.test(line)) return null; // its own side jobs (titles)
+    if (/\bmessage=stream(\s|$)/.test(line)) {
+      const model = /\bmodelID=(\S+)/.exec(line)?.[1];
+      this.onEvent({ kind: 'model', text: `Waiting for the model${model ? ` (${model})` : ''}` });
+      return 'asking';
+    }
+    if (!/\bmessage="stream error"/.test(line)) return null;
+    const raw = / error(?:\.[\w.]+)?=("(?:[^"\\]|\\.)*"|\S+)/.exec(line)?.[1] ?? '';
+    let words = raw;
+    try {
+      words = raw.startsWith('"') ? String(JSON.parse(raw)) : raw;
+    } catch {
+      // Cut or oddly quoted: shown as it came.
+    }
+    const quota = isQuota(words);
+    this.onEvent({ kind: 'refused', text: `The model's provider refused${quota ? ' for its quota or rate limit' : ''}: ${oneLine(words.replace(/^\[?\w*Error: /, '')) || 'no reason given'}. opencode may try again` });
+    return quota ? 'quota' : null;
+  }
+}
+
+/** Calls `onLine` for every whole line of a stream of bytes. */
+const lineReader = (onLine: (line: string) => void): { push(chunk: Buffer): void; end(): void } => {
+  const decoder = new StringDecoder('utf8');
+  let rest = '';
+  const take = (text: string): void => {
+    const lines = (rest + text).split(/\r?\n/);
+    rest = lines.pop() ?? '';
+    for (const line of lines) onLine(line);
+  };
+  return { push: (chunk) => take(decoder.write(chunk)), end: () => { take(decoder.end()); if (rest) onLine(rest); } };
 };
 
 // ------------------------------------------------------------------ the adapter
 
 export class OpencodeInvestigator implements Investigator {
   private readonly settings: Settings['investigation'];
+  private readonly quotaSilenceMs: number;
 
-  constructor(settings: Settings['investigation']) {
+  constructor(settings: Settings['investigation'], quotaSilenceMs = QUOTA_SILENCE_MS) {
     this.settings = settings;
+    this.quotaSilenceMs = quotaSilenceMs;
   }
 
   private program(): string {
@@ -178,7 +258,7 @@ export class OpencodeInvestigator implements Investigator {
     return found;
   }
 
-  private run(args: readonly string[], options: { readonly folder?: string; readonly input?: string; readonly instructions?: string; readonly timeoutMs: number; readonly signal?: AbortSignal }): Promise<RunResult> {
+  private run(args: readonly string[], options: { readonly folder?: string; readonly input?: string; readonly instructions?: string; readonly timeoutMs: number; readonly signal?: AbortSignal; readonly reader?: EventReader }): Promise<RunResult> {
     const launch = launchOf(this.program(), args);
     return new Promise((resolve, reject) => {
       if (options.signal?.aborted) {
@@ -192,6 +272,7 @@ export class OpencodeInvestigator implements Investigator {
           ...process.env, OPENCODE_DISABLE_AUTOUPDATE: 'true', OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
           ...(options.folder ? { PWD: options.folder } : {}),
           ...(options.instructions !== undefined ? { OPENCODE_CONFIG_CONTENT: opencodeConfig(options.instructions) } : {}),
+          ...(options.reader ? { OPENCODE_PRINT_LOGS: '1', OPENCODE_LOG_LEVEL: 'INFO' } : {}),
         },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
@@ -205,18 +286,30 @@ export class OpencodeInvestigator implements Investigator {
       const timer = setTimeout(() => stop(new AppError('E-AGT-003', `no answer within ${Math.round(options.timeoutMs / 1000)} s`)), options.timeoutMs);
       const onAbort = (): void => stop(new AppError('E-AGT-005'));
       options.signal?.addEventListener('abort', onAbort, { once: true });
+      let silence: NodeJS.Timeout | undefined;
       const done = (): void => {
         clearTimeout(timer);
+        clearTimeout(silence);
         options.signal?.removeEventListener('abort', onAbort);
       };
-      child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
-      child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+      const { reader } = options;
+      const outLines = lineReader((line) => reader?.output(line));
+      const errLines = lineReader((line) => {
+        const meaning = reader?.logged(line);
+        if (!meaning) return;
+        clearTimeout(silence);
+        if (meaning === 'quota') silence = setTimeout(() => stop(new AppError('E-AGT-006', 'the provider asks for a long wait')), this.quotaSilenceMs);
+      });
+      child.stdout.on('data', (chunk: Buffer) => { out.push(chunk); outLines.push(chunk); });
+      child.stderr.on('data', (chunk: Buffer) => { err.push(chunk); errLines.push(chunk); });
       child.on('error', (error) => {
         done();
         reject(new AppError('E-AGT-002', `opencode could not be started: ${error.message}`, { program: launch.file }, { cause: error }));
       });
       child.on('close', (exitCode) => {
         done();
+        outLines.end();
+        errLines.end();
         if (failure) reject(failure);
         else resolve({ exitCode, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') });
       });
@@ -239,17 +332,29 @@ export class OpencodeInvestigator implements Investigator {
     }
   }
 
-  async ask({ folder, instructions, prompt, session, signal }: Parameters<Investigator['ask']>[0]): Promise<InvestigatorReply> {
+  async ask({ folder, instructions, prompt, session, signal, onEvent }: Parameters<Investigator['ask']>[0]): Promise<InvestigatorReply> {
     return log.span('opencode.ask', { promptChars: prompt.length, model: this.settings.model || 'default', continued: session !== null }, async (sp) => {
-      const args = ['run', '--format', 'json', '--agent', AGENT, '--title', 'change-investigation',
+      const args = ['run', '--format', 'json', '--thinking', '--agent', AGENT, '--title', 'change-investigation',
         ...(this.settings.model ? ['--model', this.settings.model] : []), ...(session ? ['--session', session] : [])];
-      const result = await this.run(args, { folder, input: prompt, instructions, timeoutMs: this.settings.timeoutMs, signal });
-      const events = readEvents(result.stdout);
-      sp.note({ exitCode: result.exitCode, answerChars: events.text.length, steps: events.steps, tools: events.tools, errors: events.errors, stderr: excerpt(result.stderr) });
-      if (events.errors.length || result.exitCode !== 0) {
-        throw new AppError('E-AGT-002', events.errors.join(' · ') || excerpt(result.stderr) || excerpt(result.stdout) || `exit code ${result.exitCode ?? 'none'}`, { exitCode: result.exitCode });
+      const refusals: string[] = [];
+      const reader = new EventReader((event) => {
+        if (event.kind === 'refused') refusals.push(event.text);
+        onEvent(event);
+      });
+      const note = (): void => sp.note({ ...reader.usage, tools: reader.tools, errors: reader.errors, refusals: refusals.slice(-5) });
+      let result: RunResult;
+      try {
+        result = await this.run(args, { folder, input: prompt, instructions, timeoutMs: this.settings.timeoutMs, signal, reader });
+      } finally {
+        note();
       }
-      return { text: events.text, session: events.session };
+      const text = reader.texts.join('\n');
+      sp.note({ exitCode: result.exitCode, answerChars: text.length });
+      if (reader.errors.length || result.exitCode !== 0) {
+        sp.note({ stderr: excerpt(result.stderr) });
+        throw new AppError(reader.quota ? 'E-AGT-006' : 'E-AGT-002', reader.errors.join(' · ') || excerpt(result.stderr) || excerpt(result.stdout) || `exit code ${result.exitCode ?? 'none'}`, { exitCode: result.exitCode });
+      }
+      return { text, session: reader.session, usage: reader.usage };
     });
   }
 
